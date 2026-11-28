@@ -37,6 +37,7 @@ def _parser() -> _Parser:
         "candidate",
         "deliver",
         "inspect-delivery",
+        "init-delivery",
     ):
         child = commands.add_parser(name)
         child.add_argument("--workflow-home", required=True, type=Path)
@@ -76,6 +77,9 @@ def _parser() -> _Parser:
             child.add_argument("--node", required=True)
             child.add_argument("--plane", default="main")
             child.add_argument("--script", required=True, type=Path)
+        elif name == "init-delivery":
+            child.add_argument("--execution-home", required=True, type=Path)
+            child.add_argument("--admission", required=True, type=Path)
         elif name == "submit-report":
             child.add_argument("--report", required=True, type=Path)
         elif name == "correlate":
@@ -83,7 +87,13 @@ def _parser() -> _Parser:
         elif name == "submit":
             child.add_argument("--event", required=True, type=Path)
         else:
-            child.add_argument("--event", required=name != "status")
+            # `status`/`decide` also accept the candidate-ID delivery form.
+            subject = child.add_mutually_exclusive_group(
+                required=name not in {"status", "decide"}
+            )
+            subject.add_argument("--event")
+            if name in {"status", "decide"}:
+                subject.add_argument("--candidate")
         if name in {"cancel", "decide"}:
             child.add_argument("--request-id", required=True)
         if name == "decide":
@@ -151,6 +161,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.state_home,
                 catalog_home=args.catalog_home,
             )
+        elif args.operation == "init-delivery":
+            from .cicd_candidate_delivery import init_delivery
+
+            result = init_delivery(
+                args.workflow_home, args.execution_home, args.admission
+            )
         elif args.operation in {"deliver", "inspect-delivery"}:
             import os
 
@@ -175,9 +191,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.execution_home, args.plane, args.node,
                 args.script, os.getpid(), Path.cwd(),
             )
-            result = operate_delivery(
-                Runtime(home, args.script.parent.parent), request, invocation
-            )
+            if request["candidate_id"] is not None:
+                from . import cicd_candidate_delivery as candidate
+
+                runtime = candidate.CandidateRuntime(
+                    args.execution_home.resolve(strict=True), args.script.parent.parent
+                )
+                if runtime.home.home != home.home:
+                    raise CicdError("delivery_workflow_home_mismatch")
+                admission = candidate._admission(home, runtime.state())
+                development = Path(admission["grant"]["development_root"])
+                if result_path.is_relative_to(development):
+                    raise CicdError("invalid_result_path")
+                result = candidate.operate_delivery(
+                    runtime.execution_home, request, invocation,
+                    args.script.parent.parent,
+                )
+            else:
+                result = operate_delivery(
+                    Runtime(home, args.script.parent.parent), request, invocation
+                )
             write_exact(result_path, canonical(result), "result_conflict")
         elif args.operation == "candidate":
             import os
@@ -216,6 +249,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from .local_intake import strict_json
 
                 home = V2Home(args.workflow_home)
+                if getattr(args, "candidate", None) is not None:
+                    from . import cicd_candidate_delivery as candidate
+
+                    if args.operation == "status":
+                        result = candidate.status(args.workflow_home, args.candidate)
+                    else:
+                        record = strict_json(args.evidence.read_bytes())
+                        if (
+                            not isinstance(record, dict)
+                            or record.get("request_id") != args.request_id
+                            or record.get("candidate_id") != args.candidate
+                            or record.get("kind") != args.decision
+                        ):
+                            raise CicdError("decision_argument_mismatch")
+                        result = candidate.decide(
+                            args.workflow_home, args.candidate, record
+                        )
+                    print(json.dumps(result, ensure_ascii=False))
+                    return 0
+                if args.operation == "decide" and args.event is None:
+                    raise CicdError("usage_error")
                 if args.operation == "submit":
                     result = home.submit(args.event)
                 elif args.operation == "submit-report":
@@ -268,6 +322,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.operation in {"submit-report", "correlate"}:
                 raise CicdError("feedback_requires_v2")
+            if getattr(args, "candidate", None) is not None:
+                raise CicdError("candidate_delivery_requires_v2")
+            if args.operation == "decide" and args.event is None:
+                raise CicdError("usage_error")
             from .cicd_runtime import Home
 
             home = Home(args.workflow_home)

@@ -1,0 +1,413 @@
+{
+  "bindings": {
+    "command": {
+      "adapter": "command",
+      "config": {},
+      "contract": "millrace-command/v1",
+      "executable": "python3"
+    }
+  },
+  "control_files": [
+    "scripts/step.py"
+  ],
+  "format": "millrace-router/v4",
+  "limits": {
+    "max_parallel_invocations": 1
+  },
+  "planes": {
+    "main": {
+      "nodes": {
+        "execute_effect": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "execute_effect"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "APPLIED": {
+              "goto": "guard_delivery"
+            },
+            "NOT_APPLIED": {
+              "goto": "guard_delivery"
+            },
+            "PENDING": {
+              "goto": "guard_delivery"
+            },
+            "REFUSED": {
+              "goto": "guard_delivery"
+            },
+            "UNCERTAIN": {
+              "goto": "guard_delivery"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "APPLIED",
+            "NOT_APPLIED",
+            "PENDING",
+            "REFUSED",
+            "UNCERTAIN"
+          ],
+          "result": "json-v1"
+        },
+        "freeze_delivery": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "freeze_delivery"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "HOLD": {
+              "goto": "hold"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "HOLD"
+          ],
+          "result": "json-v1"
+        },
+        "guard_delivery": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "guard_delivery"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "AUTHORIZED": {
+              "goto": "execute_effect"
+            },
+            "COMPLETE": {
+              "goto": "settle"
+            },
+            "FREEZE_NEXT": {
+              "goto": "freeze_delivery"
+            },
+            "HOLD": {
+              "goto": "hold"
+            },
+            "PREPARE_REQUIRED": {
+              "goto": "prepare_effect"
+            },
+            "STOP": {
+              "goto": "settle"
+            },
+            "TERMINAL_HOLD": {
+              "goto": "settle"
+            },
+            "WAIT": {
+              "goto": "wait_effect"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "PREPARE_REQUIRED",
+            "AUTHORIZED",
+            "COMPLETE",
+            "STOP",
+            "HOLD",
+            "FREEZE_NEXT",
+            "WAIT",
+            "TERMINAL_HOLD"
+          ],
+          "result": "json-v1"
+        },
+        "hold": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "hold"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "WAIT_OPERATOR": {
+              "pause": {
+                "reason": "cicd_delivery_hold",
+                "resume": "reconcile"
+              }
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "WAIT_OPERATOR"
+          ],
+          "result": "json-v1"
+        },
+        "inspect_effect": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "inspect_effect"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "APPLIED": {
+              "goto": "guard_delivery"
+            },
+            "NOT_APPLIED": {
+              "goto": "guard_delivery"
+            },
+            "PENDING": {
+              "goto": "guard_delivery"
+            },
+            "UNCERTAIN": {
+              "goto": "guard_delivery"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "APPLIED",
+            "NOT_APPLIED",
+            "PENDING",
+            "UNCERTAIN"
+          ],
+          "result": "json-v1"
+        },
+        "prepare_effect": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "prepare_effect"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "PREPARED": {
+              "goto": "guard_delivery"
+            },
+            "REFUSED": {
+              "goto": "guard_delivery"
+            },
+            "UNCERTAIN": {
+              "goto": "guard_delivery"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "PREPARED",
+            "REFUSED",
+            "UNCERTAIN"
+          ],
+          "result": "json-v1"
+        },
+        "reconcile": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "reconcile"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "DELIVERY_READY": {
+              "goto": "guard_delivery"
+            },
+            "EFFECT_UNKNOWN": {
+              "goto": "inspect_effect"
+            },
+            "FREEZE_READY": {
+              "goto": "freeze_delivery"
+            },
+            "HOLD": {
+              "goto": "hold"
+            },
+            "SETTLE_READY": {
+              "goto": "settle"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "FREEZE_READY",
+            "DELIVERY_READY",
+            "EFFECT_UNKNOWN",
+            "SETTLE_READY",
+            "HOLD"
+          ],
+          "result": "json-v1"
+        },
+        "settle": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "settle"
+              ],
+              "script": "scripts/step.py"
+            }
+          },
+          "on": {
+            "CLOSED": {
+              "finish": "failed"
+            },
+            "HELD": {
+              "finish": "failed"
+            },
+            "SETTLED": {
+              "finish": "succeeded"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "SETTLED",
+            "CLOSED",
+            "HELD"
+          ],
+          "result": "json-v1"
+        },
+        "wait_effect": {
+          "invoke": {
+            "binding": "command",
+            "config": {
+              "args": [
+                "wait_effect"
+              ],
+              "script": "scripts/step.py"
+            },
+            "timeout_seconds": 60
+          },
+          "on": {
+            "DUE": {
+              "goto": "inspect_effect"
+            },
+            "EXPIRED": {
+              "goto": "settle"
+            },
+            "INTERRUPTED": {
+              "goto": "reconcile"
+            }
+          },
+          "on_error": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "on_unknown": {
+            "pause": {
+              "reason": "cicd_delivery_hold",
+              "resume": "reconcile"
+            }
+          },
+          "outcomes": [
+            "DUE",
+            "EXPIRED",
+            "INTERRUPTED"
+          ],
+          "result": "json-v1"
+        }
+      },
+      "start": "reconcile",
+      "workspace": "main"
+    }
+  }
+}

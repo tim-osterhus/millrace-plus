@@ -174,6 +174,14 @@ before forwarding; an interrupted call replays the exact original owning request
 `close` retains an unsuccessful outcome;
 `acknowledge-cancelled` requires an actual saved cancellation intent.
 `approve-delivery` refuses until separately selected F2 support exists.
+To make a local retained-tree commit from one settled `local_candidate`
+outcome, use the separate CI candidate route, `millrace-plus cicd
+init-delivery`. See the "Deliver a settled F1 candidate as a retained-tree
+commit" section of [the CI/CD workflow guide](cicd.md). That route reads the
+parked F1 evidence. It does not advance the accepted base. A hosted admission
+of the same route can then push that commit to one create-only GitHub branch,
+open or reuse one pull request and observe one check. Each step is approved
+separately, and hosted success does not advance the accepted base either.
 
 ```text
 millrace-plus factory decide --factory-home /owned/factory --job JOB_ID --decision close --request-id UUID_HEX --evidence /owned/decision.json

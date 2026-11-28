@@ -51,7 +51,9 @@ def task(root: Path, source_id: str, *, lad_route=False):
     return write_json(root / (source_id + ".json"), value)
 
 
-def provision(public, *, products=False, engineering=False, lad_hold=False):
+def provision(
+    public, *, products=False, engineering=False, lad_hold=False, extra_files=None
+):
     # Keep the existing outer public cleanup, and require its recorded actual
     # shutdown event/thread facts for this composed fixture's qualification.
     original_close = public.close
@@ -70,6 +72,18 @@ def provision(public, *, products=False, engineering=False, lad_hold=False):
     root = public.root / "factory-fixture"
     root.mkdir()
     val, head = make_target(root / "validation")
+    if extra_files:
+        # Opt-in anchor content (the hosted route pins a workflow file in P).
+        for name, raw in sorted(extra_files.items()):
+            (val / name).parent.mkdir(parents=True, exist_ok=True)
+            (val / name).write_bytes(raw)
+            git(val, "add", "--", name)
+        git(
+            val, "-c", "user.name=Fixture", "-c",
+            "user.email=fixture@example.invalid", "commit", "--quiet", "-m",
+            "Fixture anchor files",
+        )
+        head = git(val, "rev-parse", "HEAD").strip()
     if products:
         check_file = val / "checks/check_calc.py"
         check_file.write_text(

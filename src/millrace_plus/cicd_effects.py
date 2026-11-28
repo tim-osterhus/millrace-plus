@@ -12,6 +12,7 @@ from typing import Any
 from . import check_contracts as cc
 from . import cicd_git_commit as local_git
 from . import cicd_git_push as local_push
+from . import cicd_hosted_github as hosted_git
 from . import cicd_v2_records as vr
 from .cicd_records import CicdError
 from .cicd_source import (
@@ -32,6 +33,15 @@ DELIVERY = "millrace-plus-cicd-delivery/v1"
 OPERATION = "millrace-plus-cicd-effect-operation/v1"
 RETAINED_OPERATION = "millrace-plus-cicd-effect-operation/v2"
 EVIDENCE = "millrace-plus-cicd-effect-evidence/v1"
+# v0.23.3 scoped §7.5 amendment: the candidate route's local commit target.
+RETAINED_TREE_FIELDS = (
+    "repository_root", "branch", "base_head", "mode", "candidate_tree_sha256",
+    "parent_head",
+)
+
+
+def _retained_tree(value: object) -> bool:
+    return isinstance(value, dict) and value.get("mode") == "retained_tree"
 
 
 def _object(value: object, fields: str, fmt: str, code: str) -> dict[str, Any]:
@@ -44,6 +54,9 @@ def _fields(value: object, fields: tuple[str, ...], code: str) -> dict[str, Any]
 
 def _target(value: object, kind: str = "commit") -> dict[str, Any]:
     code = "invalid_effect_target"
+    if hosted_git.is_hosted(kind, value):
+        # v0.23.3 scoped amendment: candidate-route hosted targets.
+        return hosted_git.validate_target(value, kind)
     if kind == "push":
         obj = _fields(
             value, ("remote", "branch", "head_sha", "expected_remote_head"), code
@@ -55,6 +68,16 @@ def _target(value: object, kind: str = "commit") -> dict[str, Any]:
         new = vr._revision(obj["head_sha"], code)
         if len(old) != len(new) or old == new or not int(old, 16) or not int(new, 16):
             raise vr.CicdV2Error(code)
+        return obj
+    if _retained_tree(value):
+        obj = _fields(value, RETAINED_TREE_FIELDS, code)
+        vr._absolute(obj["repository_root"], code)
+        branch = vr._text(obj["branch"], code)
+        if not branch.startswith("refs/heads/") or branch == "refs/heads/":
+            raise vr.CicdV2Error(code)
+        vr._revision(obj["base_head"], code)
+        vr._revision(obj["parent_head"], code)
+        vr._sha(obj["candidate_tree_sha256"], code)
         return obj
     fields = (
         "repository_root", "branch", "base_head", "mode", "patch_sha256",
@@ -80,7 +103,7 @@ def _effects(value: object) -> list[dict[str, Any]]:
     if len(rows) != 1:
         raise vr.CicdV2Error("unsupported_until_full_ci_d1")
     obj = _fields(rows[0], ("kind", "target"), "invalid_effects")
-    if obj["kind"] not in ("commit", "push"):
+    if obj["kind"] not in ("commit", "push", *hosted_git.KINDS):
         raise vr.CicdV2Error("unsupported_until_full_ci_d1")
     _target(obj["target"], obj["kind"])
     return [obj]
@@ -252,7 +275,14 @@ def validate_request(value: object, operation: str | None = None) -> dict[str, A
         raise vr.CicdV2Error("effect_operation_mismatch")
     vr._subject(obj["input_id"], obj["candidate_id"], code)
     kind = obj["kind"]
-    if obj["candidate_id"] is not None or kind not in ("commit", "push"):
+    # Only the retained-tree commit and the candidate route's hosted effects
+    # carry a candidate subject (input_id null).
+    retained = kind == "commit" and _retained_tree(obj["target"])
+    hosted = kind in hosted_git.KINDS and hosted_git.is_hosted(kind, obj["target"])
+    if (
+        kind not in ("commit", "push", *hosted_git.KINDS)
+        or (obj["candidate_id"] is not None) != (retained or hosted)
+    ):
         raise vr.CicdV2Error("unsupported_until_full_ci_d1")
     for key in (
         "delivery_id",
@@ -264,13 +294,13 @@ def validate_request(value: object, operation: str | None = None) -> dict[str, A
         vr._sha(obj[key], code)
     vr._ref(obj["permission_ref"], code)
     target = _target(obj["target"], kind)
-    if kind == "commit" and any(
+    if kind == "commit" and not retained and any(
         target[key] != obj[key] for key in ("patch_sha256", "source_after_sha256")
     ):
         raise vr.CicdV2Error("effect_target_mismatch")
     prior = vr._refs(obj["prior_effect_refs"], code)
     evidence = vr._refs(obj["evidence_refs"], code)
-    if kind == "push" and (len(prior) != 1 or len(evidence) != 1):
+    if kind in ("push", *hosted_git.KINDS) and (len(prior) != 1 or len(evidence) != 1):
         raise vr.CicdV2Error(code)
     if obj["effect_id"] != effect_identity(obj):
         raise vr.CicdV2Error("effect_identity_mismatch")
@@ -310,7 +340,11 @@ def validate_result(value: object, request: Mapping[str, Any]) -> dict[str, Any]
         obj["remote_id"] is None or obj["observed_head"] is None
     ):
         raise vr.CicdV2Error("effect_evidence_missing")
-    if request["kind"] == "push":
+    if hosted_git.is_hosted(request["kind"], request["target"]):
+        if request["kind"] != "remote_checks" and obj["status"] == "pending":
+            raise vr.CicdV2Error(code)
+        hosted_git.validate_result_fields(obj, request)
+    elif request["kind"] == "push":
         local_push.validate_result_fields(obj, request)
     return obj
 
@@ -341,6 +375,10 @@ def _result_evidence(
         refs = retained
     for ref in refs:
         home.resolve_ref(ref)
+    if hosted_git.is_hosted(request["kind"], request["target"]):
+        # The status is re-derived from the retained hosted observation.
+        hosted_git.validate_evidence(home, result, request, refs)
+        return
     if request["kind"] == "push":
         local_push.validate_evidence(home, result, request, refs)
     if result["status"] not in {"applied", "not_applied"} and not (

@@ -658,11 +658,517 @@ candidate facade, these commands require `--execution-home`, `--node`, `--plane`
 and `--script` identifying the actual captured command invocation. An arbitrary
 operator shell cannot impersonate that invocation.
 
-Retained-tree delivery, PRs, hosted pushes, remote checks, deploy and shared
+Retained-tree local delivery of a settled F1 candidate is described in the
+next section. PRs, hosted pushes, remote checks, deploy and shared
 cooperative waits remain deferred. CI-D2 health/rollback and
 Factory F2 remain unsupported. Factory `approve-delivery` still refuses with
 `unsupported_until_factory_f2`. Existing v1 homes retain their original hold-only
 behavior, schemas and refusal codes.
+
+### Deliver a settled F1 candidate as a retained-tree commit
+
+This local route turns one settled Software Factory `local_candidate` outcome
+into one exact Git commit object. It writes neither workarea. A local
+admission sets `hosted`, `wait_policy` and `credential_locator` to `null`. The
+separate hosted route in the next section sets all three.
+
+```text
+millrace-plus cicd init-delivery --workflow-home H --execution-home E --admission FILE
+```
+
+`H` is the F1 CI v2 home (`source_policy.mode: "factory"`). `E` is a new, empty
+execution home for the delivery graph. Init verifies the admission and
+registers one Core instance in `E` with the bundled delivery graph
+(`millrace_plus/cicd_delivery_graph`). It starts no run. Replaying the same
+admission returns the same receipt. A different admission for the same
+candidate refuses with `candidate_delivery_conflict`. Reusing `E` for another
+candidate refuses with `execution_identity_conflict`. Before any public Core lookup,
+every use of `E` requires its delivery record and execution descriptor to equal
+the execution home, instance and state home captured in `H`. Another unsettled or held
+candidate delivery in `H` blocks new admissions.
+
+`H` keeps the delivery state at
+`project/main/candidate-delivery/<candidate_id>.state.json`. The state carries
+`input_id: null`. The route creates no CI intake item or validation claim.
+
+The admission is `millrace-plus-cicd-candidate-delivery-admission/v1`, and
+every field is required:
+`format,admission_id,issuer,candidate_id,workflow_home,execution_home,factory,
+donor,delivery_ref,identity,message,adapters,outputs,grant,authority,hosted,
+wait_policy,credential_locator`.
+
+- `factory` names the Factory home, the settled `job_id` and the exact
+  `outcome_ref`.
+- `donor` is `validation` or `development`. Git objects are read from that
+  checkout's repository, read-only.
+- `delivery_ref` is the full `refs/heads/...` ref that is created only in the
+  job-owned store.
+- `identity` holds author and committer `{name,email,timestamp,offset}`.
+  `message` is UTF-8 text that ends with a newline. The commit is unsigned and
+  the operator signs off on the recorded identity.
+- `adapters.commit` holds the full `prepare`, `execute` and `inspect` command
+  objects, using the CI command fieldset with `cwd: "."`, no expected products
+  and whole `{request_file}`/`{result_file}` arguments. Candidate commands
+  resolve only from the admission. The trusted peer is:
+
+  ```json
+  ["/owned/venv/bin/python", "-I", "-m", "millrace_plus.cicd_candidate_delivery", "{request_file}", "{result_file}"]
+  ```
+
+- `outputs.repository_root` must equal the job-owned bare store,
+  `H/project/main/candidate-delivery/<candidate_id>/store.git`.
+- `grant` is `millrace-plus-cicd-workarea-grant/v1` with
+  `format,grant_id,issuer,candidate_id,development_root,validation_root,
+  factory_home,lad_service_home,covers`, where `covers` is
+  `["before_snapshots","retained_tree_commit","after_snapshots"]`.
+- `authority` is `millrace-plus-cicd-delivery-authority/v1` with
+  `format,issuer,candidate_id,workflow_home,execution_home,operations,
+  storage_root,definition_sha256`. `operations` is
+  `["freeze_delivery","prepare_effect","execute_effect","inspect_effect"]`,
+  `storage_root` is `candidate-delivery/<candidate_id>` and
+  `definition_sha256` is the bundled delivery graph's digest.
+
+Init admits only a settled outcome. The checks are:
+
+- The job succeeded, its terminal receipt and disposition match, and
+  restoration, synchronization and closure evidence are present.
+- The accepted-base chain projects that outcome.
+- The candidate's predecessor is the configured F1 anchor. Other bases refuse
+  with `candidate_base_not_anchor`.
+- The candidate has exactly one verified verification and an accepted review.
+- One subject and exact equality hold across the outcome, its disposition, the
+  job's final facts, the verification, review, checks, restoration and closure
+  records. The outcome and disposition share their candidate, base,
+  verification, review, closure and restoration refs. The review names this
+  candidate, its delta, the verification's materialization and checks. The
+  verification names the review and the observed anchor, and every check
+  passed.
+- Each accepted check's `subject_ref` is the candidate. Its process receipt
+  names the candidate, materialization and anchor, with unchanged observed
+  source equal to the verification's. The review's `candidate_sha256` is the
+  same observed source.
+- The restoration is a `restore` of that materialization. Its plan and its
+  completion must be among the job's adopted completions.
+- The synchronization proof is accepted for the candidate. Its synchronized
+  tree matches the accepted tree outside the original foreign paths, its
+  parked-lane closure is closed, and its completion is recorded.
+- The restore and synchronization completions are each the stopped Core
+  completion of their own recorded producer invocation: the restore
+  operation's write intent and the job's synchronization context. A mismatch
+  refuses with a `delivery_*_mismatch` or `delivery_restoration_unproven`
+  code. These bound refs are pinned as `f1_refs` in the approved basis and
+  rechecked before each send.
+- The delta and payloads are intact, and the delta does not touch
+  `.github/workflows`.
+
+Start the run with public Core controls. The `freeze_delivery` node first
+requires parked writers:
+
+- every Factory Core run is terminal or paused, and every one of its
+  invocations has a stopped writer;
+- no Factory job is active or queued;
+- the dedicated LAD lane is parked, its parent joins are retained and no LAD
+  task is active;
+- the CI materialization is restored.
+
+It then takes both workarea snapshots under the existing nonblocking owner
+locks. Under those locks it rechecks the grant roots, the local Factory, LAD
+and materialization facts, and the parked LAD parent. It holds Core's
+`exclusive_run_snapshot` for the Factory instance while it reads both
+workareas. Core exclusion covers Core controls only. The grant and parked
+writers cover other actors. Each snapshot records the policy source and
+products, HEAD, raw and logical index, refs, reflogs, config and object store. A busy lock holds with
+`workarea_lock_unavailable`. A live or queued writer holds, and so does any
+change to the exclusion facts. Both live HEADs in the first snapshot must equal
+the selected F1 anchor. A later commit holds with `workarea_head_not_anchor`
+before any import, even if the anchor is still reachable.
+
+Next, the node imports the anchor parent `P` into the isolated store, which has
+no alternates. It verifies every tracked entry of `P` against the prior
+accepted manifest, builds `T` from `P` plus only the retained delta, and
+freezes the commit plan with the expected commit `C`. After the import it
+takes the snapshots again and requires them to be unchanged. Finally, it
+records the basis and holds with `delivery_requires_operator`. If a freeze is
+interrupted after the store exists but before the basis is recorded, the next
+freeze holds with `retained_git_store_exists`. Plus does not remove or reuse
+that partial store.
+
+`cicd status --workflow-home H --candidate ID` returns the state, the basis,
+`commit_plan_ref`, the realized `retained_tree` target, the hold and any
+settlement. The target has exactly
+`{repository_root,branch,base_head,mode,candidate_tree_sha256,parent_head}`.
+
+Write the existing approval and permission records with these values:
+
+- `input_id: null` and the candidate's `candidate_id`;
+- the basis `patch_sha256` (the retained delta digest) and
+  `source_after_sha256`;
+- the CI config digest;
+- the single `commit` effect with that target;
+- the admission ref as `authority_ref`.
+
+The approval's `evidence_refs` must include the basis and commit plan refs.
+Then submit a `millrace-plus-cicd-candidate-decision/v1` record. Its fields are
+`format,request_id,candidate_id,input_id,kind,expected_state_version,
+basis_sha256,permission_ref,evidence_refs`.
+
+```text
+millrace-plus cicd decide --workflow-home H --candidate ID --request-id REQUEST_ID --decision approve_delivery --evidence DECISION.json
+```
+
+`basis_sha256` is the held report digest. If a crash leaves the decision in
+the saved state without its marker file, replaying the exact same request
+returns the same receipt and rewrites the marker. A different body under that
+request ID conflicts. Approval freezes the exact saved
+execute intent and queues no subprocess. Resume `E` with public Core controls.
+The graph runs one read-only `prepare_effect`, then one `execute_effect`.
+Each effect node calls `cicd deliver` or `cicd inspect-delivery` in its own
+captured process, so the CLI binds that node's exact public Core invocation.
+
+Each candidate command runs in its own empty private directory under
+`candidate-delivery/<candidate_id>/runs/<invocation_id>`. Plus compares the
+kind, mode and content of every entry in `H`'s evidence workspace before and
+after the command, including that directory and nested candidate storage.
+Only the new declared result and evidence files may appear. Any other added,
+changed or deleted entry holds. The store is checked separately: `prepare` and
+`inspect` must leave it unchanged, and `execute` may add only the planned
+commit object and the create-only ref. A reported `applied` needs a fresh read
+of the exact object, ref and closure. For `execute` it also needs the complete
+transition, and for `inspect` an unchanged store. A reported `prepared` or
+`not_applied` needs the exact approved base store with neither C nor the ref
+present. A contradicting report records a fence.
+
+The basis pins the approved store entries, and every observation records the
+exact post-operation store. Each later operation, guard and closure requires
+the store to equal the last recorded state. The only exception follows an
+execute that was reserved without a recorded observation: then the approved
+base plus exactly C and its create-only ref is also accepted. Other drift
+holds with `retained_store_changed`, and at closure it stays unresolved. An undeclared output or an
+invalid store transition records a durable fence. Later read-only inspection
+can add evidence, but no resume can settle past the fence. Administrative
+closure records `unresolved_effect: true`, which keeps later admissions
+blocked. The guard verifies the store ref, the commit bytes, the tree
+and the parent. It repeats both workarea snapshots and seals the store
+read-only. The settlement receipt then records `local_committed` with `C`.
+Effect history uses `effect-operation/v2` retained evidence. History reloads
+check the recorded command and argv digests against the admission, and check
+completion and writer facts against `E`'s exact public run.
+
+A well-formed `uncertain` result from a closed, passing adapter process with
+clean outputs is retained with its evidence. It stays inspect-only and is never
+accepted as applied. A missing or malformed reply, a failed or unclosed process,
+or an undeclared write keeps only the possible-send reservation. An undeclared
+write holds with `undeclared_effect_output`. Its raw result is kept only as
+unaccepted process evidence.
+
+A lost or malformed execute reply holds with `effect_inspection_required`.
+Resume through the public controls: the graph inspects the same saved intent
+and settles an attributable commit without sending again. A `close` or
+`cancel` decision refuses with `effect_unresolved` while a possible send is
+unresolved. Otherwise it ends the graph with a terminal held receipt and keeps
+the hold in `H` as a durable record. A closure before any send, or after a
+proven non-application, records no unresolved write. A proven application
+clears the active hold and keeps the earlier hold as `resolved_hold_ref`. Only
+a settled delivery whose receipt records no unresolved write lets a later
+candidate be admitted in the same home. A new run after settlement does
+nothing further.
+
+The local commit does not advance the F1 accepted base or create a Factory
+parent. Factory `approve-delivery` still refuses. A hosted route for this
+candidate needs a separate hosted admission.
+
+### Deliver the retained commit to GitHub (hosted route)
+
+A hosted admission extends the same entrypoint. After the local commit, the
+graph pushes `C` to one create-only branch on one configured GitHub
+repository, opens or reuses one same-repository pull request, and observes one
+configured check on `C`. Each of these three effects is approved separately.
+Merge, deployment, check creation, reruns and release publication are outside
+this route. Factory `approve-delivery` still refuses, and hosted success does
+not advance the F1 accepted base.
+
+The qualified transport is ordinary Git over HTTPS with the pinned sender-side
+`pre-push` guard, using one repository-scoped GitHub App installation. No
+forced update or lease flag is used. REST calls go only to `api.github.com`,
+with no proxy and no redirects.
+
+A hosted admission registers the separate bundled graph,
+`millrace_plus/cicd_hosted_delivery_graph`. The local graph, its digest and
+the v1 state are unchanged for local admissions. Init writes the wait node's
+deadline from the wait policy, one cadence slice plus bookkeeping, into the
+captured graph. The hosted state is
+`millrace-plus-cicd-candidate-delivery-state/v2`. It adds
+`local_receipt_ref`, `next_basis_ref`, `wait_refs` and `fence_ref` to the v1
+fields.
+
+#### Hosted admission fields
+
+The hosted admission differs from the local one in these fields:
+
+- `adapters` has exactly `commit`, `push`, `pull_request` and `remote_checks`.
+  Each holds full `prepare`, `execute` and `inspect` command objects with
+  unique IDs. The trusted hosted peer is:
+
+  ```json
+  ["/owned/venv/bin/python", "-I", "-m", "millrace_plus.cicd_hosted_github", "{request_file}", "{result_file}"]
+  ```
+
+- `delivery_ref` is the exact create-only delivery ref, for example
+  `refs/heads/p03-installed-delivery`. It must be absent when the push basis is
+  frozen.
+- `authority.operations` is
+  `["freeze_delivery","prepare_effect","execute_effect","inspect_effect","wait_effect"]`
+  and `authority.definition_sha256` is the hosted graph template digest.
+- `hosted` is `millrace-plus-cicd-hosted-delivery/v1` with
+  `format,provider,repository,base_ref,controls,actor,git,pull_request,check`.
+  Its sub-fields are below.
+- `wait_policy` is `millrace-plus-cicd-effect-wait-policy/v1` with
+  `format,cadence_seconds,control_interval_seconds,observation_window_seconds,
+  bookkeeping_seconds,provenance`. All four durations are positive integers.
+  The control interval is at most the cadence, and the window is at least the
+  cadence.
+- `credential_locator` is `millrace-plus-cicd-hosted-credential-locator/v1`
+  with `format,kind,app_id,installation_id,private_key_path,openssl`.
+  - `kind` is `github_app_installation`, and the IDs must equal `hosted.actor`.
+  - `openssl` is `{path,sha256}`.
+  - The key must be an owner-only regular file, mode 0400 or 0600, with a
+    single link. It must lie outside `H`, `E`, the Factory home and both
+    workareas.
+
+The `hosted` sub-fields:
+
+- `provider` is `github`.
+- `repository` is `{full_name,id,owner_id,origin}`, and `origin` is
+  `https://github.com/<full_name>.git`.
+- `base_ref` is the fixed base ref, which must differ from the delivery ref.
+- `controls` holds the operator-verified, complete active ruleset capture:
+  `{ruleset_ids,effective_rules,admin_capture_sha256,rulesets}`.
+  - `rulesets` holds the exact admin detail of every active ruleset, sorted by
+    ID, with `{id,target,enforcement,conditions,rules,bypass_actors,updated_at}`.
+  - `ruleset_ids` lists the same IDs.
+  - `admin_capture_sha256` pins the admin capture those details came from.
+  - `effective_rules` maps exactly the delivery ref and the base ref to the
+    sorted `[ruleset_id, type]` pairs derived from `rulesets`.
+  - Init derives the protections from that capture and requires all of these:
+    - nobody may update or delete either ref;
+    - only the admitted App may create the delivery ref;
+    - every bypass on those refs is an `Integration` with `always` mode.
+  - Before every hosted read or write, the peer re-reads each ruleset's
+    detail. Its ID, target, enforcement, conditions and rules must match.
+    `updated_at` must also match, because any settings edit changes it,
+    including a bypass change the scoped App cannot see. A visible bypass
+    list must also equal the pinned one.
+  - A missing `updated_at` is `hosted_controls_unverifiable`, never a match.
+- `actor` is `{app_id,installation_id,app_slug,permissions}`. `permissions`
+  is exactly `actions` and `checks` read, `contents` write, `metadata` read
+  and `pull_requests` write. Workflows permission is not admitted. The first
+  profile already refuses a delta under `.github/workflows`.
+- `git` is `{path,sha256,version,python,hooks_path,pre_push_sha256}`.
+  - `path` is the explicit Git binary. The peer checks its digest and its
+    `git --version` output against the pinned values.
+  - `hooks_path` must be `H/project/main/candidate-delivery/<candidate_id>/hosted-hooks`.
+    Init creates this directory read-only with one `pre-push` file whose bytes
+    are `millrace_plus.cicd_hosted_github.hook_bytes(python)`.
+  - `pre_push_sha256` is the digest of those bytes.
+- `pull_request` is `{title,body,reuse_open}`. `title` is one line. `body`
+  carries exactly one stable marker,
+  `<!-- millrace-candidate-delivery <candidate_id> -->`. `reuse_open` is the
+  explicit authority to reuse a unique exact open PR.
+- `check` is
+  `{check_id,name,app_id,app_slug,workflow_id,workflow_name,workflow_path,workflow_sha256,event,marker}`.
+  `event` is `push`, and `marker` is `verified_checkout=`. The workflow file
+  must exist in `C` with the pinned digest.
+
+#### Hosted sequence
+
+1. The local commit runs as above. When it applies, the guard seals the store
+   and retains the `local_committed` receipt in `local_receipt_ref`. That
+   receipt is not a settlement here.
+2. `freeze_delivery` freezes the next basis
+   (`millrace-plus-cicd-hosted-basis/v1`) and holds with
+   `push_requires_operator`, `pull_request_requires_operator` or
+   `remote_checks_requires_operator`.
+   - For the push and PR bases, it first runs one read-only observation through
+     the kind's admitted `prepare` command. That observation is
+     `millrace-plus-cicd-hosted-observe-request/v1`. It reads the repository ID,
+     the rulesets and effective rules, the base at `P` and the delivery ref.
+     For a PR it also looks up the exact head across all PR states.
+   - The push basis requires the ref absent and the base at `P`.
+   - The PR basis selects `mode: "create"` when no PR exists. It selects
+     `mode: "reuse"` with the PR number when exactly one exact open
+     same-repository PR exists and `reuse_open` is true. Otherwise it holds
+     with `pull_request_reuse_unauthorized` or `pull_request_exists`.
+   - The remote check basis pins the PR identity from the accepted PR segment
+     and the retained wait policy.
+3. `cicd status --candidate ID` returns `next_basis_ref` and `next_basis`.
+   Approve it with the existing approval and permission records. They carry
+   the single effect `{kind, target}` from `next_basis` and the same subject,
+   digests and `authority_ref` as the commit approval. The approval's
+   `evidence_refs` must include `next_basis_ref` and
+   `next_basis.predecessor_ref`. For `remote_checks` they must also include
+   `next_basis.wait_policy_ref`.
+   - Another kind or target refuses with `action_permission_mismatch`.
+   - Missing evidence refuses with `delivery_approval_basis_missing`.
+   - Resuming without a decision stays held and runs no effect.
+4. The approved effect runs `prepare`, then `execute`. The approval pins the
+   intent and its predecessor in `prior_effect_refs`.
+
+Hosted targets:
+
+- `push`: `{repository,branch,head_sha,expected_remote_head}`, with
+  `expected_remote_head: null`. Null asserts absence and maps to the zero old
+  OID.
+- `pull_request`:
+  `{repository,base_ref,base_sha,head_ref,head_sha,title_sha256,body_sha256,mode,reuse_number}`.
+- `remote_checks`: `{repository,head_sha,check_ids}`, with exactly one check
+  ID.
+
+#### What each hosted effect proves
+
+The hosted peer runs in its own private directory. It mints a
+repository-scoped installation token in memory and passes it to Git only
+through its own askpass entry. It records and prints nothing secret.
+
+Git and openssl run as children in the peer's own inherited process group,
+so Core's owned-process closure proof covers them. A timed-out child is
+killed and reported as a lost status. No sends or inspection start until
+the earlier command group has a recorded closure.
+
+Git always receives the admitted HTTPS origin, an explicit `GIT_DIR`, the
+allowlisted environment, an empty credential helper, no redirects and the
+admitted hooks path. `GIT_DIR` is the sealed read-only store for push and
+`ls-remote`. For the hosted readback it is a distinct, empty scratch store
+with no alternates. Both the fetch and subsequent object validation use that
+scratch store as `GIT_DIR`. The peer requires it to be empty before the fetch
+and to hold the received objects after it. It also requires the pinned
+workflow blob in `C`, and an unchanged workflow directory between `C` and
+`P`. Each run writes one result, one evidence record and one
+hosted observation (`millrace-plus-cicd-hosted-observation/v1`). These are
+the only declared outputs, and the sealed store must stay unchanged. History
+re-derives each status from the retained observation. The fixed classifiers
+are in `cicd_hosted_github`.
+
+**Push.** The peer re-reads the repository identity, the controls, the base
+at `P` and the absent ref immediately before sending. A drift refuses with no
+send. It then records a possible send and pushes exactly `C:<delivery_ref>`,
+with no force, using the saved command `hosted_git.push_args`.
+
+The guard allows exactly one update line: local `C`, new `C`, the delivery
+ref and an advertised zero old OID. Its receipt is bound to the exact execute
+digest, effect ID, admitted origin, ref, new and old OIDs, and the saved
+command. Any other receipt counts as no receipt.
+
+| Observation | Result |
+| --- | --- |
+| A bound guard allow, a per-ref creation acknowledgment (`*` and `[new branch]`), the base still at `P`, and an exact hosted readback of `C` | `applied` |
+| `[up to date]` with that exact hosted readback | `uncertain` with `push_up_to_date_unattributed`. A zero exit alone is not a creation acknowledgment |
+| A bound guard refusal, or the receiver rejected the exact ref | `not_applied` with `push_ref_displaced` or `push_receiver_rejected`. These hold with no retry |
+| A missing receipt, a lost status, a cleanup failure after launch, or an absent ref | `uncertain` with `push_response_unavailable`, then inspection. Absence and transport closure never prove non-application |
+
+Inspection after a possible send never settles `applied`. GitHub activity
+can corroborate the ref, but it cannot identify this send. The outcomes are:
+
+- an exact hosted `C` with a fixed base is `push_observed_unattributed`;
+- an inexact object is `push_object_mismatch`;
+- an absent ref is `push_absent_after_possible_send`;
+- another commit is `push_ref_displaced`;
+- an unavailable read or moved base is `push_inspection_unavailable`.
+
+All of these hold without another write.
+
+**Pull request.** Create mode re-reads the delivery ref at `C`, the base at
+`P` and the all-state head listing. It creates only when no PR exists, with
+the admitted title and body, `draft: false` and
+`maintainer_can_modify: false`. Only the received `201` acknowledgment can
+attribute a creation. `applied` needs three things:
+
+- the returned PR;
+- an independent fresh GET of the same number;
+- a single all-state listing.
+
+All three must agree. They must be open, with the exact repository IDs, base
+`P`, head `C`, refs, canonical URL, title and body digests, and the App
+author.
+
+A 422 response, a timeout or another lost reply leads to inspection.
+Inspection never attributes a create, so a matching marker body, author and
+time are observation only. A unique exact open PR whose fresh GET agrees is
+`pull_request_observed_unattributed`. Otherwise the result is one of these:
+
+- `pull_request_inspection_unavailable`;
+- `pull_request_mismatch`;
+- `pull_request_ambiguous`;
+- `pull_request_absent_after_possible_send`.
+
+The reuse choice at freeze time also needs the fresh GET to agree with the
+single listed row. Reuse mode writes nothing. It re-reads and re-lists the
+approved PR, then returns `applied` with `pull_request_reused`.
+
+**Remote check.** This effect is read-only. Each observation re-reads the
+delivery ref at `C`, the base at `P`, the same open PR and the pinned workflow
+digest in `C`. It then lists check runs on `C` by name. The outcomes are:
+
+- `applied`: one completed `success` check run from the trusted App, with
+  positive check, suite, run and job IDs. The selected Actions attempt must be
+  a `push` run of the pinned workflow on the delivery branch. Exactly one job
+  of that attempt must match the check's job ID, attempt, head `C`, name and
+  check run. That job's log must have a 64-hex digest and contain exactly one
+  `verified_checkout=<C>` line. Other jobs in the attempt are allowed.
+- `pending`: `remote_check_missing` or `remote_check_running`.
+- `uncertain`: `remote_check_failed`, `remote_check_stale`,
+  `remote_check_ambiguous`, `remote_check_unavailable` or
+  `remote_check_timeout`.
+
+A check result never maps to `not_applied` or to an execute retry.
+
+#### Waits, holds and receipts
+
+A pending check routes to `wait_effect`. Each pending result records one
+`millrace-plus-cicd-effect-wait/v1` with these fields:
+`delivery_id,effect_id,kind,pending_result_ref,policy_ref,due_at,deadline_at`.
+The deadline is fixed by the first accepted check observation plus the
+observation window, and it is kept across restarts. The node sleeps in
+control-interval slices. It returns early for a Core pause, cancellation or
+queued control. When the next cadence is due, it permits only read-only
+inspection of that effect. The hosted peer uses the fixed deadline for its
+reads. The result qualifies only if the runner records completion before
+that deadline. Expiry records an `expired` wait record and holds.
+A selected check that is held for re-inspection when its window closes takes
+the same terminal path on the next resume: an `expired` record and a `held`
+receipt. It never fails as a generic node error.
+
+If authenticated evidence proves push or PR execution refused before any
+send, the delivery holds for the operator. After process closure,
+`close` or `cancel` settles with `unresolved_effect: false` when there is
+no other fence. The home may then admit another delivery.
+
+These outcomes end the graph with a terminal held receipt:
+
+- A failed check (`remote_check_failed`) or an expired wait ends with status
+  `held`. The receipt pins the result or expiry record and the observed
+  conclusion. The hold stays durable in `H` and blocks new delivery admission.
+- An exact observed target with unknown attribution
+  (`push_observed_unattributed`, `push_up_to_date_unattributed` or
+  `pull_request_observed_unattributed`) allows only a `close` decision. It
+  then records `closed` with `unresolved_effect: true` and that `fence`.
+- An undeclared write or store change during a pre-approval observation
+  records a durable fence in `fence_ref`. It holds, and no later observation
+  or send runs. Closure records `unresolved_effect: true`.
+- Any other possible send refuses `close` or `cancel` with `effect_unresolved`
+  until inspection resolves it. A read-only check may always be closed.
+
+Hosted success is the `hosted_delivered` receipt. It needs the exact branch at
+`C`, the open PR, the selected check passing on `C`, and complete effect
+evidence. The receipt's `hosted` facts record the following:
+
+- the repository and actor;
+- each effect's result and observation refs;
+- the PR ID, number, URL and mode;
+- the check run, its Actions run and job, and the log digest;
+- the wait records.
+
+A new run after any receipt does nothing further. Hosted steps never reopen
+either workarea, so F1 may use them after the local commit window.
 
 ### Follow a local commit with a guarded push
 
