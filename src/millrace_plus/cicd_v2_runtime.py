@@ -226,15 +226,21 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _read(path: Path, *, limit: int | None = None) -> bytes:
-    """Read a regular file without traversing links or accepting hardlinks."""
+def _read(
+    path: Path, *, limit: int | None = None, allow_hardlinks: bool = False
+) -> bytes:
+    """Read a regular file without traversing symlinks."""
     for parent in (path, *path.parents):
         if parent.is_symlink():
             raise CicdV2Error("unsafe_record_path")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink == 0
+            or (not allow_hardlinks and info.st_nlink != 1)
+        ):
             raise CicdV2Error("unsafe_record_path")
         with os.fdopen(fd, "rb", closefd=False) as stream:
             raw = stream.read() if limit is None else stream.read(limit + 1)
@@ -3672,7 +3678,7 @@ def prepare(
     _guard_values(config)
     _validate_repair_profile(config, config_file.absolute().parent)
     template_root = Path(__file__).parent / "workflows" / "cicd-v2"
-    template = _object(_read(template_root / "workflow.json"))
+    template = _object(_read(template_root / "workflow.json", allow_hardlinks=True))
     graph = derive_graph(template, config)
     if config["source_policy"]["mode"] == "factory":
         graph["control_files"] = sorted(
@@ -3721,7 +3727,8 @@ def prepare(
     shutil.copytree(template_root, workflow)
     if config["source_policy"]["mode"] == "factory":
         factory_schema = _read(
-            template_root.parent / "software-factory/schemas/input.json"
+            template_root.parent / "software-factory/schemas/input.json",
+            allow_hardlinks=True,
         )
         write_exact(workflow / "schemas/factory-input.json", factory_schema)
         write_exact(workspace / "schemas/factory-input.json", factory_schema)

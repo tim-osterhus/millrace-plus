@@ -68,6 +68,30 @@ def _request(target, *, input_id=None, candidate_id=SHA):
 # ------------------------------------------------------------ contract cases
 
 
+@pytest.mark.parametrize(("template_name", "graph_digest"), [
+    ("TEMPLATE", cd.definition_sha256),
+    ("HOSTED_TEMPLATE", cd.hosted_definition_sha256),
+])
+def test_packaged_graph_accepts_hardlinks_but_records_do_not(
+    tmp_path, monkeypatch, template_name, graph_digest
+):
+    raw = (getattr(cd, template_name) / "workflow.json").read_bytes()
+    cache = tmp_path.resolve() / "cached-workflow.json"
+    cache.write_bytes(raw)
+    installed = cache.parent / "workflow.json"
+    installed.hardlink_to(cache)
+    monkeypatch.setattr(cd, template_name, installed.parent)
+
+    assert graph_digest() == hashlib.sha256(raw).hexdigest()
+    with pytest.raises(CicdV2Error, match="unsafe_record_path"):
+        cd._read(installed)
+
+    installed.unlink()
+    installed.symlink_to(cache)
+    with pytest.raises(CicdV2Error, match="unsafe_record_path"):
+        graph_digest()
+
+
 def test_retained_tree_target_has_exact_scoped_fieldset():
     assert effects._target(_retained()) == _retained()
     for broken in (

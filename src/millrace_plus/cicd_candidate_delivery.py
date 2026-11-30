@@ -125,6 +125,13 @@ def _read(path: Path, *, limit: int | None = None) -> bytes:
     return read(path, limit=limit)
 
 
+def _read_template(path: Path) -> bytes:
+    from .cicd_v2_runtime import _read as read
+
+    # Wheel installers may hardlink bundled assets from their package cache.
+    return read(path, allow_hardlinks=True)
+
+
 def _object(raw: bytes) -> dict[str, Any]:
     value = strict_json(raw)
     if not isinstance(value, dict):
@@ -138,17 +145,17 @@ def _now() -> str:
 
 def definition_sha256() -> str:
     """The bundled delivery graph digest an operator authority pins."""
-    return _sha(_read(TEMPLATE / "workflow.json"))
+    return _sha(_read_template(TEMPLATE / "workflow.json"))
 
 
 def hosted_definition_sha256() -> str:
     """The bundled hosted delivery graph template digest a hosted authority pins."""
-    return _sha(_read(HOSTED_TEMPLATE / "workflow.json"))
+    return _sha(_read_template(HOSTED_TEMPLATE / "workflow.json"))
 
 
 def hosted_graph_bytes(policy: Mapping[str, Any]) -> bytes:
     """The captured hosted graph: the wait node deadline covers one cadence slice."""
-    graph = _object(_read(HOSTED_TEMPLATE / "workflow.json"))
+    graph = _object(_read_template(HOSTED_TEMPLATE / "workflow.json"))
     node = graph["planes"]["main"]["nodes"]["wait_effect"]
     node["invoke"]["timeout_seconds"] = hg.wait_deadline_seconds(policy)
     return (json.dumps(graph, indent=2, sort_keys=True) + "\n").encode()
@@ -1054,7 +1061,7 @@ def _create_execution(
     template = HOSTED_TEMPLATE if hosted else TEMPLATE
     graph_bytes = (
         hosted_graph_bytes(admission["wait_policy"]) if hosted
-        else _read(TEMPLATE / "workflow.json")
+        else _read_template(TEMPLATE / "workflow.json")
     )
 
     record = {
@@ -1088,7 +1095,7 @@ def _create_execution(
     graph = _object(graph_raw)
     hashes = {name: _sha(_read(workflow / name)) for name in graph["control_files"]}
     for name, digest in hashes.items():
-        if _sha(_read(template / name)) != digest:
+        if _sha(_read_template(template / name)) != digest:
             raise _err("delivery_control_changed")
     settings = {
         "path": list(
