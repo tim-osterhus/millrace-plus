@@ -1645,7 +1645,9 @@ def freeze_next(runtime: CandidateRuntime, mine: Mapping[str, Any]) -> dict:
     }
     if kind == "remote_checks":
         basis["wait_policy_ref"] = home.retain(admission["wait_policy"])
-        basis["context"] = {"pull_request": _pull_request_identity(home, operations[-1])}
+        basis["context"] = {
+            "pull_request": _pull_request_identity(home, operations[-1])
+        }
     else:
         observed = _observe(runtime, mine, state, basis)
         if isinstance(observed, str):
@@ -3068,7 +3070,8 @@ def hosted_facts(home: Any, state: Mapping[str, Any], rows: list) -> dict[str, A
         "branch": admission["delivery_ref"],
         "base_ref": hosted["base_ref"],
         "actor": {
-            key: hosted["actor"][key] for key in ("app_id", "installation_id", "app_slug")
+            key: hosted["actor"][key]
+            for key in ("app_id", "installation_id", "app_slug")
         },
         "local_receipt_ref": state.get("local_receipt_ref"),
         "effects": effects_rows,

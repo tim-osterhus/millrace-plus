@@ -242,7 +242,8 @@ class FakeGitHub:
                 + "/check-runs/" + str(job_id),
             }]
             value["logs"][str(job_id)] = (
-                "2026-11-28T05:00:00.0000000Z verified_checkout=" + (marker or sha) + "\n"
+                "2026-11-28T05:00:00.0000000Z verified_checkout="
+                + (marker or sha) + "\n"
             )
 
     # -- transport (peer process)
@@ -337,7 +338,9 @@ class FakeTransport:
                 ))
             rows = [row for row in value["pulls"] if row["head"]["ref"] == branch]
             if query.get("state") != "all":
-                rows = [row for row in rows if row["state"] == query.get("state", "open")]
+                rows = [
+                    row for row in rows if row["state"] == query.get("state", "open")
+                ]
             return 200, rows
         if route == "/pulls" and method == "POST":
             mode = value["pull_create"]

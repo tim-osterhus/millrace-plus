@@ -658,12 +658,10 @@ candidate facade, these commands require `--execution-home`, `--node`, `--plane`
 and `--script` identifying the actual captured command invocation. An arbitrary
 operator shell cannot impersonate that invocation.
 
-Retained-tree local delivery of a settled F1 candidate is described in the
-next section. PRs, hosted pushes, remote checks, deploy and shared
-cooperative waits remain deferred. CI-D2 health/rollback and
-Factory F2 remain unsupported. Factory `approve-delivery` still refuses with
-`unsupported_until_factory_f2`. Existing v1 homes retain their original hold-only
-behavior, schemas and refusal codes.
+The following sections describe retained-tree local delivery and guarded
+GitHub delivery for a settled F1 candidate. Factory `approve-delivery` still
+refuses with `unsupported_until_factory_f2`. Existing v1 homes retain their
+original hold-only behavior, schemas and refusal codes.
 
 ### Deliver a settled F1 candidate as a retained-tree commit
 
@@ -886,6 +884,11 @@ configured check on `C`. Each of these three effects is approved separately.
 Merge, deployment, check creation, reruns and release publication are outside
 this route. Factory `approve-delivery` still refuses, and hosted success does
 not advance the F1 accepted base.
+
+Keep `H` writer-quiet during hosted effects. In the installed interleaving test,
+`E` stayed paused while a second F1 CI repair finished in `H`. Delivery resumed
+after the second Factory holder joined and its writers stopped. That test used
+a fake GitHub peer. The installed live GitHub trial used a writer-quiet `H`.
 
 The qualified transport is ordinary Git over HTTPS with the pinned sender-side
 `pre-push` guard, using one repository-scoped GitHub App installation. No

@@ -17,11 +17,11 @@ import subprocess
 import threading
 from pathlib import Path
 
+import hosted_github_fake as fake
 import pytest
+import test_cicd_candidate_delivery as local
 from public_runtime_support import runtime as runtime  # noqa: F401 - fixture
 
-import hosted_github_fake as fake
-import test_cicd_candidate_delivery as local
 from millrace_plus import cicd_candidate_delivery as cd
 from millrace_plus import cicd_effects as effects
 from millrace_plus import cicd_hosted_github as hg
@@ -89,7 +89,9 @@ def _hosted_admission(f, job, root: Path, gh: fake.FakeGitHub, *, lose=(),
             )
             prelude = (before_peer or {}).get((kind, name))
             if prelude is not None:
-                argv[3] = argv[3].replace("code = hg.main", prelude + "\ncode = hg.main")
+                argv[3] = argv[3].replace(
+                    "code = hg.main", prelude + "\ncode = hg.main"
+                )
             command.update(
                 id="hosted-" + kind + "-" + name,
                 argv=argv,
@@ -305,7 +307,8 @@ def test_installed_hosted_delivery_creates_branch_pr_and_exact_check(
         # Missing approval: a resume stays held and runs no effect node.
         view = local._run_e(f.public, instance, state_home, run_id=view["id"])
         assert view["status"] == "paused"
-        assert _status(f, cid, capsys)["hold"]["hold_reason"] == "push_requires_operator"
+        hold = _status(f, cid, capsys)["hold"]
+        assert hold["hold_reason"] == "push_requires_operator"
         assert _nodes(instance, state_home).count("execute_effect") == 1
         # A wrong part approval (the PR kind) or one without the predecessor
         # evidence refuses.
@@ -388,7 +391,9 @@ def test_installed_presend_push_refusal_can_close_without_home_fence(
         refused = home.read_ref(observed["state"]["delivery_refs"][-1])
         assert (refused["operation"], refused["status"]) == ("execute", "accepted")
         assert home.read_ref(refused["result_ref"])["status"] == "refused"
-        observation = home.read_ref(refused["retained_evidence_refs"][1]["retained_ref"])
+        observation = home.read_ref(
+            refused["retained_evidence_refs"][1]["retained_ref"]
+        )
         assert observation["push"] is None
         assert gh.tip(BRANCH) is None and gh.tip(BASE) == f.head
         assert not gh.read()["pulls"]
@@ -601,7 +606,9 @@ def test_installed_undeclared_pre_approval_write_is_a_durable_fence(
         calls = len(gh.read()["calls"])
         # A resume never observes again past the fence.
         view = local._run_e(f.public, instance, state_home, run_id=view["id"])
-        assert _status(f, cid, capsys)["hold"]["hold_reason"] == "undeclared_effect_output"
+        assert (
+            _status(f, cid, capsys)["hold"]["hold_reason"] == "undeclared_effect_output"
+        )
         assert len(gh.read()["calls"]) == calls
         assert gh.tip(BRANCH) is None
         observed = _status(f, cid, capsys)
@@ -641,7 +648,9 @@ def test_installed_pending_check_expires_into_terminal_hold(
         expiry = home.read_ref(receipt["hosted"]["expiry_ref"])
         assert expiry["status"] == "expired" and expiry["kind"] == "remote_checks"
         first = observed["waits"][0]
-        assert all(row["deadline_at"] == first["deadline_at"] for row in observed["waits"])
+        assert all(
+            row["deadline_at"] == first["deadline_at"] for row in observed["waits"]
+        )
         assert "wait_effect" in _nodes(instance, state_home)
     finally:
         fs.close(f, None)
@@ -656,7 +665,8 @@ def test_installed_inflight_check_inspection_cannot_succeed_after_window(
         window = 20
         late_success = (
             "gh = fake.FakeGitHub(fake.Path(sys.argv[2]))\n"
-            f"gh.set_check(gh.tip({BRANCH!r}), status='completed', conclusion='success')\n"
+            f"gh.set_check(gh.tip({BRANCH!r}), "
+            "status='completed', conclusion='success')\n"
             "api = hg.TRANSPORT.api\n"
             "def slow_log(method, path, **kwargs):\n"
             "    reply = api(method, path, **kwargs)\n"

@@ -17,12 +17,10 @@ Its ordinary workflow copies run without a Plus catalog service.
 
 ## Release status
 
-Plus 0.23.2 pairs `millrace-plus==0.23.2` with `millrace-ai==0.23.2`. Its
-release checks use matched, exact Core and Plus artifacts. Core publishes first.
-Plus 0.23.2 stays unpublished until its tagged publication workflow uploads the
-verified wheel and sdist. Check the [PyPI project page](https://pypi.org/project/millrace-plus/)
-for availability. The published 0.23.1 artifacts and their recorded
-qualification remain unchanged.
+The Plus 0.23.3 release pairs `millrace-plus==0.23.3` with the published
+`millrace-ai==0.23.2`. The tested Factory-to-GitHub setup also uses
+`millrace-os==0.23.2`. Check PyPI for availability after the tagged publication
+workflow verifies the Plus wheel and sdist. [PyPI project page](https://pypi.org/project/millrace-plus/)
 
 The Codex, OpenCode, Droid, Millforge, Prime and Forge adapters need
 `millrace-ai>=0.23.2` with the public `owned-process-v1` capability at
@@ -31,25 +29,23 @@ unchanged Pi and Claude consumers under execution-v2. An older Core gives a
 counted, stopped preflight failure before native preparation or child launch.
 Equal versions alone do not establish execution or helper compatibility.
 
-Offline Linux checks of shared primitives are separate from native route and
-platform qualification. Native evidence recorded for 0.23.1 artifacts does not
-transfer to 0.23.2. See the [release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/release.md).
+Native evidence applies to the artifacts, routes, and platforms in the recorded
+qualification. [Release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/release.md)
 
 ## Installation
 
 Python 3.11 or newer is required. The base package does not transitively install Core or OS.
-After the 0.23.2 publication completes:
 
 ```sh
-python -m pip install "millrace-plus==0.23.2"
+python -m pip install "millrace-plus==0.23.3"
 millrace-plus catalog list
 millrace-plus catalog init bundled:software-change ./workflow
 ```
 
-Install `millrace-plus[router]==0.23.2` to operate workflows with Core. Pin
-`millrace-ai==0.23.2` when you use the native adapters listed above. The host
-requires `millrace-router-execution/v2`. The previous release remains
-installable as `millrace-plus==0.23.1`.
+Install `millrace-plus[router]==0.23.3` with `millrace-ai==0.23.2` to operate
+workflows on the matched Core. The host requires `millrace-router-execution/v2`.
+The tested Factory-to-GitHub setup uses OS for the F1 stage. OS 0.23.2
+requires Python 3.12 or newer.
 
 ## Catalog and workflow copies
 
@@ -68,9 +64,20 @@ physical folder, and package upgrades leave existing copies unchanged.
 
 Use `millrace-plus catalog home set /absolute/path/to/catalog` to save a per-user catalog root that survives package upgrades.
 An explicit `--catalog-home` overrides the saved selection. `catalog home reset` restores the default.
-See [catalog](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/catalog.md), [workflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/workflows.md), and [authoring](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/authoring.md).
+See [catalog](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/catalog.md), [workflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/workflows.md), and [authoring](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/authoring.md).
 
-## What 0.23.2 adds
+## What 0.23.3 adds
+
+- **Retained-tree commit.** Create one exact Git commit from a settled Software
+  Factory F1 candidate without writing into either workarea.
+  [Local delivery](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/cicd.md#deliver-a-settled-f1-candidate-as-a-retained-tree-commit)
+- **Guarded GitHub delivery.** Approve a create-only branch, one same-repository
+  pull request, and one selected check whose checkout must match the retained
+  commit. The installed GitHub trial ran with the CI home writer-quiet. A separate
+  fake-GitHub trial resumed delivery after a second F1 repair finished and its
+  writers stopped. [Hosted delivery](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/cicd.md#deliver-the-retained-commit-to-github-hosted-route)
+
+## What 0.23.2 added
 
 Each guide states the exact evidence behind its surface and what remains unqualified.
 
@@ -100,7 +107,6 @@ Each guide states the exact evidence behind its surface and what remains unquali
   local child calls are unchanged. [Subworkflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/subworkflows.md)
 - **CI/CD** (`millrace-plus cicd ...`). The v2 workflow can deliver an approved
   repair as a local Git commit and push it to a qualified, owned bare receiver.
-  Pull requests, hosted pushes, remote checks and deploys remain deferred.
   [CI/CD](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/cicd.md)
 - **Software Factory** (`millrace-plus factory ...`). Local F1 composition of LAD
   and CI/CD. Its checks use inert role peers and qualify no native provider;
@@ -116,7 +122,7 @@ Each guide states the exact evidence behind its surface and what remains unquali
 Plus calls public Core controls and supplies external adapters. It owns no second runtime state store.
 The old resource/selection API is retired. Historical manifest workflows are absent from this release.
 The [command-only quickstart](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/router-command-quickstart.md) authors, runs, edits and expands two headless instances.
-See [adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/router-adapters.md) and [public validation](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/public-validation.md).
+See [adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/router-adapters.md) and [public validation](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/public-validation.md).
 
 Stock native examples choose Claude Code. Configure the selected native runtime deliberately before execution.
 The three packaged skills are advisory package data, not runtime-installed authority.
@@ -128,5 +134,3 @@ explicit cancellation and retained uncertainty after interruption.
 The optional [Paperclip bridge](docs/paperclip.md) maps server-owned issue
 descriptions to pinned independent workflow copies through an existing local
 Millrace OS service. Its local adapter reports results without changing issues.
-
-Release publication follows the matched Core, Plus, OS, then bundle order.

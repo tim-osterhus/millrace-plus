@@ -1,6 +1,6 @@
 # Authoring editable router workflows
 
-Use Core and Plus 0.23.2 with the public execution-v2 contract.
+Use Core 0.23.2 and Plus 0.23.3 with the public execution-v2 contract.
 
 Plus 0.23.2 also supports [reusable local child calls](subworkflows.md)
 over that unchanged Core contract. Declare a helper command node with cwd `.`,

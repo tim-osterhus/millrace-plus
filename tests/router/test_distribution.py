@@ -30,7 +30,7 @@ from millrace.router import execution
 PLUS_ROOT = Path(__file__).resolve().parents[2]
 CORE_ROOT = Path(execution.__file__).resolve().parents[3]
 VERSION = "0.23.2"
-PLUS_CANDIDATE_VERSION = "0.23.2"
+PLUS_CANDIDATE_VERSION = "0.23.3"
 ROUTER_REQUIREMENT = "millrace-ai<0.24.0,>=0.23.0; extra == 'router'"
 BASELINE_PLUS_WHEEL_SHA256 = (
     "5c2025e4f6d592bf4c927d659b4d729e17a62e49bc13f5b380de1b2d6bff480f"
@@ -1009,7 +1009,7 @@ def test_package_update_keeps_copies_independent(artifacts: dict[str, Path]) -> 
     env.install(artifacts["plus_wheel"], force_reinstall=True)
     assert env.py(
         "import importlib.metadata as m; "
-        "assert m.version('millrace-plus') == '0.23.2'; "
+        f"assert m.version('millrace-plus') == {PLUS_CANDIDATE_VERSION!r}; "
         "import importlib.util; "
         "assert importlib.util.find_spec('millrace') is None"
     ).returncode == 0
@@ -1051,7 +1051,7 @@ def test_package_update_keeps_copies_independent(artifacts: dict[str, Path]) -> 
     ).stdout.strip()
     assert initialized_b["provenance"] == {
         "template_id": "bundled:software-change",
-        "plus_version": "0.23.2",
+        "plus_version": PLUS_CANDIDATE_VERSION,
         "sha256": candidate_digest,
     }
     assert copy_digest == candidate_digest

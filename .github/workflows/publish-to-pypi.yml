@@ -3,7 +3,7 @@ name: Publish to PyPI
 on:
   push:
     tags:
-      - v0.23.2
+      - v0.23.3
 
 permissions:
   contents: read
@@ -11,19 +11,19 @@ permissions:
 env:
   SOURCE_DATE_EPOCH: "1580601600"
   PYTHONDONTWRITEBYTECODE: "1"
-  OS_PEER_SOURCE_SHA: "be22a127aa08a8959b4b674e49f2182708da7605"
   # All-zero digests mark unfrozen values; every check below refuses them.
-  # Plus: digests of the checked 0.23.2 build. Any change to an sdist member
+  # Plus: digests of the checked 0.23.3 build. Any change to an sdist member
   # (README, docs/*.md, tests, src, public-ci.yml) requires a rebuild and refreeze.
-  EXPECTED_WHEEL_SHA256: "c203a46db469618688954d90594fbc5dd5ffba66fc3f2b170f8f1431025ff8bf"
-  EXPECTED_SDIST_SHA256: "31d89767d641a9a9fdb3ae35eb795ca578981e57ecd043337c9cba353ff67659"
-  # Core: the exact public millrace-ai 0.23.2 wheel and sdist (Core publishes first).
+  EXPECTED_WHEEL_SHA256: "37e991da0e7ec40c18bb6bb968588f4abe0a863a00e3c81fccaf412449b081b0"
+  EXPECTED_SDIST_SHA256: "2f7a280c33e251cd4d367894ace65f64e84915792c5761ef003bcad633b07865"
+  # Core: the exact public Core 0.23.2 wheel and sdist and OS 0.23.2 wheel.
   CORE_WHEEL_SHA256: "bc6ccd5a3de66c32d4e9122fa467cae6f01f0fabbb541d8a83893ab40542b41a"
   CORE_SDIST_SHA256: "b1b8123f05ea092aca38d884dc27b853acd41ca6a1ac970842b85645c140315a"
+  OS_WHEEL_SHA256: "643fed8b5cc0fea1d88db35a1e6c2a9f04bbba3eca758721e57fdec5fdceba52"
 
 jobs:
   validate:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v0.23.2' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v0.23.3' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -38,55 +38,52 @@ jobs:
           def git(*args):
               return subprocess.check_output(["git", *args], text=True).strip()
           assert os.environ["GITHUB_EVENT_NAME"] == "push"
-          assert os.environ["GITHUB_REF"] == "refs/tags/v0.23.2"
+          assert os.environ["GITHUB_REF"] == "refs/tags/v0.23.3"
           head = git("rev-parse", "HEAD")
-          assert git("rev-parse", "refs/tags/v0.23.2^{}") == head
+          assert git("rev-parse", "refs/tags/v0.23.3^{}") == head
           assert os.environ["GITHUB_SHA"] == head
           project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-          assert project["name"] == "millrace-plus" and project["version"] == "0.23.2"
+          assert project["name"] == "millrace-plus" and project["version"] == "0.23.3"
           PYCODE
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          repository: tim-osterhus/millrace-os
-          ref: ${{ env.OS_PEER_SOURCE_SHA }}
-          path: .ci-os
-          persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: 0.13.5
           checksum: f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
-      - name: Download and verify selected public Core artifacts
+      - name: Download and verify matched public Core and OS artifacts
         run: |
           python3 - <<'PYCODE'
           import hashlib, json, os, pathlib, urllib.request
-          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "public-core"
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "matched-dist"
           root.mkdir()
-          data = json.load(urllib.request.urlopen("https://pypi.org/pypi/millrace-ai/0.23.2/json", timeout=60))
-          assert data["info"]["version"] == "0.23.2"
-          expected = {"millrace_ai-0.23.2-py3-none-any.whl": os.environ["CORE_WHEEL_SHA256"],
-                      "millrace_ai-0.23.2.tar.gz": os.environ["CORE_SDIST_SHA256"]}
-          for digest in expected.values():
-              assert digest != "0" * 64, "Core artifact digests have not been frozen"
-          for name, digest in expected.items():
-              item, = [item for item in data["urls"] if item["filename"] == name]
-              assert item["yanked"] is False, f"{name} is yanked"
-              assert item["digests"]["sha256"] == digest, f"{name}: registry digest differs"
-              raw = urllib.request.urlopen(item["url"], timeout=60).read()
-              assert hashlib.sha256(raw).hexdigest() == digest, f"{name}: downloaded digest differs"
-              (root / name).write_bytes(raw)
-          assert {p.name for p in root.iterdir()} == set(expected)
+          expected = {
+              "millrace-ai": {
+                  "millrace_ai-0.23.2-py3-none-any.whl": ("CORE_WHEEL_SHA256", "MILLRACE_TEST_CORE_WHEEL"),
+                  "millrace_ai-0.23.2.tar.gz": ("CORE_SDIST_SHA256", "MILLRACE_TEST_CORE_SDIST"),
+              },
+              "millrace-os": {
+                  "millrace_os-0.23.2-py3-none-any.whl": ("OS_WHEEL_SHA256", "MILLRACE_TEST_OS_PEER_WHEEL"),
+              },
+          }
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write("MILLRACE_TEST_CORE_WHEEL=" + str(root / "millrace_ai-0.23.2-py3-none-any.whl") + "\n")
-              env.write("MILLRACE_TEST_CORE_SDIST=" + str(root / "millrace_ai-0.23.2.tar.gz") + "\n")
+              for package, files in expected.items():
+                  url = f"https://pypi.org/pypi/{package}/0.23.2/json"
+                  with urllib.request.urlopen(url, timeout=60) as response:
+                      release = json.load(response)
+                  assert release["info"]["name"] == package
+                  assert release["info"]["version"] == "0.23.2"
+                  for name, (digest_var, path_var) in files.items():
+                      digest = os.environ[digest_var]
+                      assert digest != "0" * 64, f"{name}: digest has not been frozen"
+                      item, = [item for item in release["urls"] if item["filename"] == name]
+                      assert item["yanked"] is False, f"{name} is yanked"
+                      assert item["digests"]["sha256"] == digest, f"{name}: registry digest differs"
+                      with urllib.request.urlopen(item["url"], timeout=60) as response:
+                          raw = response.read()
+                      assert hashlib.sha256(raw).hexdigest() == digest, f"{name}: download digest differs"
+                      path = root / name
+                      path.write_bytes(raw)
+                      env.write(f"{path_var}={path}\n")
           PYCODE
-      # OS source peer with the router request capability route and joined calls.
-      # Its package version is 0.23.1; no OS publication is required.
-      - name: Build isolated accepted OS peer for deterministic bridge tests
-        run: |
-          test "$(git -C .ci-os rev-parse HEAD)" = "$OS_PEER_SOURCE_SHA"
-          uv build .ci-os --wheel --out-dir "$RUNNER_TEMP/os-peer" --force-pep517 --python 3.12
-          test "$(ls "$RUNNER_TEMP/os-peer")" = millrace_os-0.23.1-py3-none-any.whl
-          echo "MILLRACE_TEST_OS_PEER_WHEEL=$RUNNER_TEMP/os-peer/millrace_os-0.23.1-py3-none-any.whl" >> "$GITHUB_ENV"
       - name: Download immutable package replacement baseline
         run: |
           python3 - <<'PYCODE'
@@ -176,7 +173,7 @@ jobs:
           PYCODE
           uv run --no-project --python 3.12 --with ruff==0.15.21 ruff check src tests
       - name: Check clean source tree
-        run: test -z "$(git status --porcelain=v1 --untracked-files=all -- . ':(exclude).ci-os')"
+        run: test -z "$(git status --porcelain=v1 --untracked-files=all -- .)"
       - name: Build
         run: |
           test ! -e dist
@@ -186,8 +183,8 @@ jobs:
           python3 - <<'PYCODE'
           import hashlib, os
           from pathlib import Path
-          expected = {"millrace_plus-0.23.2-py3-none-any.whl": os.environ["EXPECTED_WHEEL_SHA256"],
-                      "millrace_plus-0.23.2.tar.gz": os.environ["EXPECTED_SDIST_SHA256"]}
+          expected = {"millrace_plus-0.23.3-py3-none-any.whl": os.environ["EXPECTED_WHEEL_SHA256"],
+                      "millrace_plus-0.23.3.tar.gz": os.environ["EXPECTED_SDIST_SHA256"]}
           assert {p.name for p in Path("dist").iterdir() if p.name != ".gitignore"} == set(expected)
           for name, digest in expected.items():
               assert digest != "0" * 64, "Release artifact manifest has not been frozen"
@@ -201,12 +198,12 @@ jobs:
           name: pypi-distributions
           if-no-files-found: error
           path: |
-            dist/millrace_plus-0.23.2-py3-none-any.whl
-            dist/millrace_plus-0.23.2.tar.gz
+            dist/millrace_plus-0.23.3-py3-none-any.whl
+            dist/millrace_plus-0.23.3.tar.gz
 
   publish:
     needs: validate
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v0.23.2' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v0.23.3' }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -223,7 +220,7 @@ jobs:
           python3 - <<'PYCODE'
           import hashlib, os
           from pathlib import Path
-          assert {p.name for p in Path("dist").iterdir()} == {"millrace_plus-0.23.2-py3-none-any.whl", "millrace_plus-0.23.2.tar.gz"}
+          assert {p.name for p in Path("dist").iterdir()} == {"millrace_plus-0.23.3-py3-none-any.whl", "millrace_plus-0.23.3.tar.gz"}
           files = sorted(Path("dist").iterdir())
           for path in files:
               key = "EXPECTED_WHEEL_SHA256" if path.suffix == ".whl" else "EXPECTED_SDIST_SHA256"

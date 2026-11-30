@@ -536,7 +536,9 @@ def is_hosted(kind: str, target: object) -> bool:
     return kind == "push" and isinstance(target, dict) and "repository" in target
 
 
-def validate_result_fields(result: Mapping[str, Any], request: Mapping[str, Any]) -> None:
+def validate_result_fields(
+    result: Mapping[str, Any], request: Mapping[str, Any]
+) -> None:
     code = "invalid_hosted_result"
     kind, status, diag = request["kind"], result["status"], result["diagnostic"]
     target = request["target"]
@@ -575,7 +577,8 @@ def _pr_exact(pr: Mapping[str, Any] | None, x: Mapping[str, Any]) -> bool:
         and type(pr.get("id")) is int and pr["id"] > 0
         and type(pr.get("number")) is int and pr["number"] > 0
         and pr.get("html_url") == (
-            "https://github.com/" + x["repository"]["full_name"] + "/pull/" + str(pr["number"])
+            "https://github.com/" + x["repository"]["full_name"]
+            + "/pull/" + str(pr["number"])
         )
         and pr.get("base_sha") == x["base_sha"]
         and pr.get("base_ref") == _short(x["base_ref"])
@@ -808,8 +811,11 @@ def classify_pull_request(
             refusal = "hosted_unavailable"
         if refusal is None:
             if reuse:
-                if listing != [o.get("readback")] or not _pr_exact(o.get("readback"), x) \
-                        or o["readback"].get("number") != x["reuse_number"]:
+                if (
+                    listing != [o.get("readback")]
+                    or not _pr_exact(o.get("readback"), x)
+                    or o["readback"].get("number") != x["reuse_number"]
+                ):
                     refusal = "pull_request_mismatch"
             elif listing:
                 refusal = "pull_request_exists"
@@ -938,7 +944,9 @@ def _checkout_proven(
     ):
         return False
     attempt = actions.get("run_attempt")
-    matched = [job for job in jobs if isinstance(job, dict) and job.get("id") == run["job_id"]]
+    matched = [
+        job for job in jobs if isinstance(job, dict) and job.get("id") == run["job_id"]
+    ]
     if type(attempt) is not int or attempt < 1 or len(matched) != 1:
         return False
     job = matched[0]
@@ -1178,7 +1186,9 @@ class GitHubTransport:
         if not (
             parsed.scheme == "https" and parsed.username is None
             and parsed.port is None
-            and host.endswith((".actions.githubusercontent.com", ".blob.core.windows.net"))
+            and host.endswith(
+                (".actions.githubusercontent.com", ".blob.core.windows.net")
+            )
         ):
             raise HostedError("hosted_unavailable")
         try:
@@ -1575,7 +1585,8 @@ class _Peer:
     def controls(self) -> str:
         admitted = self.hosted["controls"]
         status, rows = self.api(
-            "GET", "/repos/" + self.full + "/rulesets?includes_parents=true&per_page=100"
+            "GET",
+            "/repos/" + self.full + "/rulesets?includes_parents=true&per_page=100",
         )
         if status != 200 or not isinstance(rows, list) or len(rows) >= 100:
             raise HostedError("hosted_unavailable")
@@ -1668,7 +1679,8 @@ class _Peer:
         folder = path.rsplit("/", 1)[0]
         workflows = [
             self.git.run(
-                store, "rev-parse", "--verify", "--quiet", rev + ":" + folder, extra=extra,
+                store, "rev-parse", "--verify", "--quiet", rev + ":" + folder,
+                extra=extra,
             )
             for rev in (c, *parents[:1])
         ]
@@ -1824,7 +1836,9 @@ class _Peer:
             self.obs["listing_after"] = self.pulls()
             number = (
                 self.x["reuse_number"] if reuse
-                else ((self.obs.get("create") or {}).get("response") or {}).get("number")
+                else ((self.obs.get("create") or {}).get("response") or {}).get(
+                    "number"
+                )
             )
             if number is None and isinstance(self.obs["listing_after"], list) and len(
                 self.obs["listing_after"]
@@ -1918,7 +1932,7 @@ class _Peer:
             {
                 "id": job.get("id"),
                 "run_id": job.get("run_id"),
-                # When GitHub omits the field, the attempt-specific endpoint still binds it.
+                # The attempt-specific endpoint still binds an omitted field.
                 "run_attempt": job.get("run_attempt", attempt),
                 "head_sha": job.get("head_sha"),
                 "name": job.get("name"),

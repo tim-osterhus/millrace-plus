@@ -17,9 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import hosted_github_fake as fake
 import pytest
 
-import hosted_github_fake as fake
 from millrace_plus import cicd_effects as effects
 from millrace_plus import cicd_hosted_github as hg
 from millrace_plus.cicd_v2_records import CicdV2Error, digest
@@ -193,7 +193,7 @@ class Env:
         self.count += 1
         target = self.target(kind, mode=mode, number=number)
         request = _request(kind, target, op)
-        intent = self.root / ("intent-%d.json" % self.count)
+        intent = self.root / f"intent-{self.count}.json"
         raw = canonical(request | {"operation": "execute"})
         intent.write_bytes(raw)
         ctx = {
@@ -202,7 +202,7 @@ class Env:
             "store": self.built["store"],
             "expected": self.expected(kind, mode=mode, number=number, pr=pr),
             "deadline": __import__("time").time() + 60,
-            "scratch": str(self.root / ("scratch-%d" % self.count)),
+            "scratch": str(self.root / f"scratch-{self.count}"),
             "intent_path": str(intent), "intent_sha256": _sha(raw),
         }
         observation = hg.perform(ctx)
@@ -273,7 +273,7 @@ def _result(request, status, *, diag=None, remote=None, head=None, refs=2):
         "effect_id": request["effect_id"], "request_sha256": digest(request),
         "operation": request["operation"], "status": status, "remote_id": remote,
         "observed_head": head, "artifact_sha256": None,
-        "evidence_refs": [{"path": "e%d.json" % i, "sha256": str(i) * 64}
+        "evidence_refs": [{"path": f"e{i}.json", "sha256": str(i) * 64}
                           for i in range(refs)],
         "observed_at": "2026-11-28T05:00:00+00:00", "diagnostic": diag,
     }
@@ -282,7 +282,9 @@ def _result(request, status, *, diag=None, remote=None, head=None, refs=2):
 def test_hosted_result_fields_are_exact():
     push = _request("push", {"repository": fake.FULL, "branch": BRANCH,
                              "head_sha": "c" * 40, "expected_remote_head": None})
-    effects.validate_result(_result(push, "applied", remote=BRANCH, head="c" * 40), push)
+    effects.validate_result(
+        _result(push, "applied", remote=BRANCH, head="c" * 40), push
+    )
     for bad in (
         _result(push, "applied", remote="other", head="c" * 40),
         _result(push, "pending", diag="remote_check_missing"),
@@ -478,8 +480,10 @@ def test_push_nonapplication_needs_a_bound_guard_refusal():
         "not_applied", "push_ref_displaced")
     # A missing receipt with an absent ref after launch is no proof: hold.
     for guard, code in ((None, 128), (None, None), ({"disposition": "allow"}, 1)):
-        value = _sent(x, guard=guard, refs_after={"branch": None, "base": x["base_sha"]},
-                      push=_push(x, code, []))
+        value = _sent(
+            x, guard=guard, refs_after={"branch": None, "base": x["base_sha"]},
+            push=_push(x, code, []),
+        )
         assert hg.classify_push("execute", value, x)[:2] == (
             "uncertain", "push_response_unavailable")
     assert None not in hg.DIAGNOSTICS["push"]["not_applied"]
@@ -618,7 +622,9 @@ def test_remote_check_outcomes_are_finite_and_exact():
     fixed = {"refs": {"branch": x["head_sha"], "base": x["base_sha"]},
              "readback": _pr(x), "workflow_sha256": "7" * 64}
     ok = _obs(**fixed, check_runs=[_run(x)], actions=_actions(x))
-    assert hg.classify_checks("execute", ok, x) == ("applied", None, "77", x["head_sha"])
+    assert hg.classify_checks("execute", ok, x) == (
+        "applied", None, "77", x["head_sha"]
+    )
     # One selected job matches the check; other jobs of the attempt may exist.
     other = _job(x, id=90, name="Other", check_run_id=90)
     several = dict(ok, actions=_actions(x, jobs=[other, _job(x)]))
@@ -643,7 +649,10 @@ def test_remote_check_outcomes_are_finite_and_exact():
          ("uncertain", "remote_check_ambiguous")),
         (dict(ok, refs={"branch": "e" * 40, "base": x["base_sha"]}),
          ("uncertain", "remote_check_stale")),
-        (dict(ok, readback=_pr(x, state="closed")), ("uncertain", "remote_check_stale")),
+        (
+            dict(ok, readback=_pr(x, state="closed")),
+            ("uncertain", "remote_check_stale"),
+        ),
         (dict(ok, errors=["hosted_timeout"]), ("uncertain", "remote_check_timeout")),
         (dict(ok, errors=["hosted_unavailable"]),
          ("uncertain", "remote_check_unavailable")),
@@ -670,7 +679,8 @@ def test_controls_capture_derives_exact_fixture_protections():
         lambda c: c["rulesets"][0]["conditions"]["ref_name"]["include"].remove(BRANCH),
         # Creation by another App also allowed.
         lambda c: c["rulesets"][4]["bypass_actors"].append(
-            {"actor_id": 5962248, "actor_type": "Integration", "bypass_mode": "always"}),
+            {"actor_id": 5962248, "actor_type": "Integration", "bypass_mode": "always"}
+        ),
         lambda c: c["effective_rules"][BRANCH].pop(),
         lambda c: c["rulesets"].pop(),
         lambda c: c["rulesets"][0].update(updated_at="yesterday"),
@@ -691,7 +701,7 @@ def _guard(tmp_path, stdin: str, args=None, raw=None):
     raw = raw or canonical(request)
     intent = tmp_path / "intent.json"
     intent.write_bytes(raw)
-    receipt = tmp_path / ("guard-%d.json" % len(list(tmp_path.iterdir())))
+    receipt = tmp_path / f"guard-{len(list(tmp_path.iterdir()))}.json"
     url = "file:///origin.git"
     environ = {"MILLRACE_HOSTED_INTENT_PATH": str(intent),
                "MILLRACE_HOSTED_INTENT_SHA256": _sha(canonical(request)),
@@ -778,7 +788,9 @@ def test_peer_creates_the_exact_ref_and_reads_it_back(env):
 
 
 @pytest.mark.parametrize("moved_ref", [None, BRANCH, BASE])
-def test_peer_readback_uses_sealed_git_dir_and_brackets_transfer(env, monkeypatch, moved_ref):
+def test_peer_readback_uses_sealed_git_dir_and_brackets_transfer(
+    env, monkeypatch, moved_ref
+):
     store = env.built["store"]
     c, p = env.built["commit"], env.built["parent"]
     fake.git(env.fake.origin, "fetch", "--no-tags", store.as_uri(), c + ":" + BRANCH)
@@ -786,7 +798,8 @@ def test_peer_readback_uses_sealed_git_dir_and_brackets_transfer(env, monkeypatc
     def inventory():
         return {
             path.relative_to(store): (
-                stat.S_IMODE(path.stat().st_mode), path.read_bytes() if path.is_file() else None,
+                stat.S_IMODE(path.stat().st_mode),
+                path.read_bytes() if path.is_file() else None,
             )
             for path in [store, *store.rglob("*")]
         }
@@ -822,7 +835,9 @@ def test_peer_readback_uses_sealed_git_dir_and_brackets_transfer(env, monkeypatc
     else:
         assert observation["hosted_object"] is None
         assert observation["refs_after"] == (
-            {"branch": p, "base": p} if moved_ref == BRANCH else {"branch": c, "base": c}
+            {"branch": p, "base": p}
+            if moved_ref == BRANCH
+            else {"branch": c, "base": c}
         )
 
 

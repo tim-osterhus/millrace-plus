@@ -1,11 +1,13 @@
 # Public validation
 
-Run the complete active suite on Python 3.12 or newer with matched Core 0.23.2 installed. Supply absolute paths to the selected Core wheel and sdist, an OS source peer wheel and the public Plus 0.23.0 baseline wheel:
+Run the complete active suite on Python 3.12 or newer. Supply absolute paths
+to the public Core 0.23.2 wheel and sdist, the public OS 0.23.2 wheel, and the
+public Plus 0.23.0 baseline wheel.
 
 ```sh
 export MILLRACE_TEST_CORE_WHEEL=/absolute/path/to/millrace_ai-0.23.2-py3-none-any.whl
 export MILLRACE_TEST_CORE_SDIST=/absolute/path/to/millrace_ai-0.23.2.tar.gz
-export MILLRACE_TEST_OS_PEER_WHEEL=/absolute/path/to/millrace_os-0.23.1-py3-none-any.whl
+export MILLRACE_TEST_OS_PEER_WHEEL=/absolute/path/to/millrace_os-0.23.2-py3-none-any.whl
 export MILLRACE_TEST_BASELINE_PLUS_WHEEL=/absolute/path/to/millrace_plus-0.23.0-py3-none-any.whl
 base="$(mktemp -d /tmp/mp.XXXXXX)"
 suite() {
@@ -30,14 +32,14 @@ sdist reconstruction, independent catalog copies, and exact request replay.
 Historical manifest and domain-engine tests are retired with their removed product contracts.
 No retired tests count as passing. Current command and native fake-process regressions remain active.
 
-CI verifies the baseline wheel SHA-256 and unyanked status before the package replacement proof.
-The matched CI job builds the exact selected Core source commit. Publication checks use the exact public Core artifacts.
-Both jobs check that every collected case ran, that none failed or errored, and that every skip matches the reason list below.
+Public CI and the publication workflow verify the downloaded Core, OS, and
+baseline Plus artifacts by SHA-256 and unyanked status. Both jobs check that
+every collected case ran without failures or errors and that every skip
+matches the reason list below.
 
-The complete suite installs an isolated OS source peer for deterministic OS client, service and demo fixtures.
-CI builds OS commit `be22a127aa08a8959b4b674e49f2182708da7605`, which builds as `millrace_os-0.23.1`.
-The Factory and LAD service journeys need its `OPTIONS /api/v1/router/requests` capability route.
-No published OS 0.23.2 is required. That peer does not prove the final four-distribution release set.
+The suite uses the public OS wheel for deterministic OS client, service, and
+demo fixtures. The Factory and LAD service journeys use its
+`OPTIONS /api/v1/router/requests` capability route.
 
 Some cases need task-owned inputs that public CI does not supply. They skip with a fixed reason:
 
