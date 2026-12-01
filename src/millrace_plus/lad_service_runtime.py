@@ -815,12 +815,14 @@ def _send(
         if type(client) is WorkflowOSClient:
             try:
                 response = client._submit_prevalidated(sent, deadline=deadline)
-            except _PostDeadlineBeforeDispatch:
+            except _PostDeadlineBeforeDispatch as exc:
                 if not replay_create and any(value is row for value in stop_rows):
                     # Restore only the reservation this call made. A failed CAS
                     # preserves competing writes and the conservative unknown state.
                     _save(service, intent, before, before_reservation)
                     row["reservation"] = "unsent"
+                    if exc.code == "os_timeout":
+                        raise SubworkflowError("observation_window_expired") from exc
                 raise
         else:
             response = client.submit(sent, deadline=deadline)

@@ -348,10 +348,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 class _PostDeadlineBeforeDispatch(SubworkflowError):
-    """The caller's deadline expired before opening the POST transport."""
-
-    def __init__(self) -> None:
-        super().__init__("observation_window_expired")
+    """A deadline expired before opening the POST transport."""
 
 
 class WorkflowOSClient:
@@ -378,12 +375,11 @@ class WorkflowOSClient:
     ) -> dict[str, object]:
         limit = min(deadline, self.clock() + (30 if method == "GET" and call else 2))
         window_limited = limit == deadline
+        expiry_code = "observation_window_expired" if window_limited else "os_timeout"
         if limit <= self.clock():
-            if method == "POST" and window_limited:
-                raise _PostDeadlineBeforeDispatch()
-            raise SubworkflowError(
-                "observation_window_expired" if window_limited else "os_timeout"
-            )
+            if method == "POST":
+                raise _PostDeadlineBeforeDispatch(expiry_code)
+            raise SubworkflowError(expiry_code)
         profile = load_profile(self.reference, home=self.home)
         if profile != self.profile:
             raise SubworkflowError("os_profile_changed")
@@ -407,20 +403,16 @@ class WorkflowOSClient:
         )
         remaining = limit - self.clock()
         if remaining <= 0:
-            if method == "POST" and window_limited:
-                raise _PostDeadlineBeforeDispatch()
-            raise SubworkflowError(
-                "observation_window_expired" if window_limited else "os_timeout"
-            )
+            if method == "POST":
+                raise _PostDeadlineBeforeDispatch(expiry_code)
+            raise SubworkflowError(expiry_code)
         try:
             with opener.open(request, timeout=remaining) as response:
                 if response.status not in ({200, 202} if call else {200}):
                     raise SubworkflowError("os_http_status")
                 raw = response.read(2097153)
                 if self.clock() > limit:
-                    raise SubworkflowError(
-                        "observation_window_expired" if window_limited else "os_timeout"
-                    )
+                    raise SubworkflowError(expiry_code)
                 return mapping(_utf8_json(raw, 2097152))
         except HTTPError as exc:
             raise SubworkflowError("os_http_" + str(exc.code)) from None

@@ -266,11 +266,11 @@ POST and full-state read GETs retain their two-second caps. Initialization keeps
 original two-second create/replay/join deadline. Expiry before reserving a send
 leaves the row unsent. Once the reservation is saved as unknown, same-ID replay uses
 GET only. A `lad stop` pause or cancel can restore its own new reservation to unsent
-when the HTTP client confirms the cleanup deadline expired before opening the POST
-transport and the lifecycle compare-and-swap succeeds. The next `lad stop` with the
-same request ID can then send the original pause or cancel. Existing unknown rows
-and any request that may have reached transport still use GET-only replay, even
-after a 404.
+when the HTTP client confirms the cleanup deadline or two-second POST cap expired
+before opening the transport and the lifecycle compare-and-swap succeeds. The next
+`lad stop` with the same request ID can then send the original pause or cancel.
+Existing unknown rows and any request that may have reached transport still use
+GET-only replay, even after a 404.
 
 The retained active1440 transport diagnosis in
 `lab/tasks/v0232-transport-repair-b4/2026-10-27/` reproduced the old receipt GET's

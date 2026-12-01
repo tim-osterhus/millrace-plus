@@ -14,8 +14,8 @@ env:
   # All-zero digests mark unfrozen values; every check below refuses them.
   # Plus: digests of the checked 0.23.3 build. Any change to an sdist member
   # (README, docs/*.md, tests, src, public-ci.yml) requires a rebuild and refreeze.
-  EXPECTED_WHEEL_SHA256: "b1140df781eda5391c07e4c4c2a067d901f41dda8e62bbd4c7b7788601d74b5b"
-  EXPECTED_SDIST_SHA256: "3ac4813daa48616591a874442b12243de9a1fa35499c05359564aa43a7397428"
+  EXPECTED_WHEEL_SHA256: "26a11d9bf1cefe1245488515b7ad63252aea6c5485d5b6c392fdf03fbf1763fe"
+  EXPECTED_SDIST_SHA256: "868837ad772ee36ec5d4bdfadb0e3c705628ba1b689d1ebfbf0c322cbf26ff88"
   # Core: the exact public Core 0.23.2 wheel and sdist and OS 0.23.2 wheel.
   CORE_WHEEL_SHA256: "bc6ccd5a3de66c32d4e9122fa467cae6f01f0fabbb541d8a83893ab40542b41a"
   CORE_SDIST_SHA256: "b1b8123f05ea092aca38d884dc27b853acd41ca6a1ac970842b85645c140315a"

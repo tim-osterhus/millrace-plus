@@ -826,10 +826,8 @@ def test_stop_expired_send_resumes_without_redispatch_or_observing_joined_rows(
     assert [row["request_id"] for row in peer.observed] == observed
 
 
-@pytest.mark.parametrize("label", ["pause", "cancel"])
-def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
-    setup, monkeypatch, label
-):
+@pytest.fixture
+def stop_http(setup, monkeypatch):
     from millrace_plus import workflow_os_client
 
     active = activate(setup)
@@ -849,18 +847,23 @@ def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
     save = runtime._save
     reservations, posted, observed = [], [], []
 
-    def expire_after_reservation(service, intent, before, record):
-        save(service, intent, before, record)
-        previous = before["stops"].get(stop_id)
-        if (
-            previous is not None
-            and previous[label]["reservation"] == "unsent"
-            and record["stops"][stop_id][label]["reservation"] == "unknown"
-            and not reservations
-        ):
-            concurrent = Service(setup.home).intake.lifecycle()[1]["stops"][stop_id]
-            reservations.append(concurrent[label])
-            clock.sleep(30)
+    def delay_reservation(label, seconds):
+        def save_delayed(service, intent, before, record):
+            save(service, intent, before, record)
+            previous = before["stops"].get(stop_id)
+            if (
+                previous is not None
+                and previous[label]["reservation"] == "unsent"
+                and record["stops"][stop_id][label]["reservation"] == "unknown"
+                and not reservations
+            ):
+                concurrent = Service(setup.home).intake.lifecycle()[1]["stops"][
+                    stop_id
+                ]
+                reservations.append(concurrent[label])
+                clock.sleep(seconds)
+
+        monkeypatch.setattr(runtime, "_save", save_delayed)
 
     @contextmanager
     def open_request(request, *, timeout):
@@ -870,12 +873,14 @@ def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
         elif method == "POST":
             sent = runtime.strict_json(request.data)["request"]
             posted.append(sent)
+            opener.before_accept(sent, timeout)
             value = peer.submit(sent, deadline=clock.now + timeout)
             parent["controls"].append(copy.deepcopy(value["core_receipt"]))
             status = {"pause_run": "paused", "cancel_run": "cancelled"}[
                 sent["operation"]
             ]
             parent["status"] = peer.instances[instance]["runs"][0]["status"] = status
+            opener.after_accept(sent, timeout)
         else:
             assert method == "GET"
             identifier = urlsplit(request.full_url).path.rsplit("/", 1)[-1]
@@ -885,12 +890,67 @@ def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
             value = peer.responses[identifier]
         yield SimpleNamespace(status=200, read=lambda _size: canonical(value))
 
-    monkeypatch.setattr(runtime, "_save", expire_after_reservation)
+    opener = SimpleNamespace(
+        open=open_request,
+        before_accept=lambda sent, timeout: None,
+        after_accept=lambda sent, timeout: None,
+    )
     monkeypatch.setattr(
         workflow_os_client,
         "build_opener",
-        lambda *_handlers: SimpleNamespace(open=open_request),
+        lambda *_handlers: opener,
     )
+    return SimpleNamespace(
+        active=active,
+        connection=connection,
+        stop_id=stop_id,
+        clock=clock,
+        parent=parent,
+        posted=posted,
+        observed=observed,
+        reservations=reservations,
+        delay_reservation=delay_reservation,
+        opener=opener,
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "stage"),
+    [
+        ("pause", "reservation"),
+        ("cancel", "reservation"),
+        ("cancel", "preparation"),
+        ("cancel", "transport_cap"),
+        ("cancel", "both_limits"),
+    ],
+)
+def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
+    setup, monkeypatch, stop_http, label, stage
+):
+    from millrace_plus import workflow_os_client
+
+    active = stop_http.active
+    connection, stop_id = stop_http.connection, stop_http.stop_id
+    posted, observed = stop_http.posted, stop_http.observed
+    if stage == "reservation":
+        stop_http.delay_reservation(label, 30)
+    else:
+        reservation_delay, preparation_delay = {
+            "preparation": (29, 1),
+            "transport_cap": (0, 2),
+            "both_limits": (0, 30),
+        }[stage]
+        stop_http.delay_reservation(label, reservation_delay)
+        preparation_delayed = False
+
+        def finish_preparation(*_handlers):
+            nonlocal preparation_delayed
+            if stop_http.reservations and not preparation_delayed:
+                preparation_delayed = True
+                stop_http.clock.sleep(preparation_delay)
+            return stop_http.opener
+
+        monkeypatch.setattr(workflow_os_client, "build_opener", finish_preparation)
     assert active.stop(stop_id) == {
         "request_id": stop_id,
         "status": "pending",
@@ -898,15 +958,21 @@ def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
     }
     saved = Service(setup.home).intake.lifecycle()[1]["stops"][stop_id]
     sent = saved[label]["envelope"]
-    assert reservations == [runtime._row(sent) | {"reservation": "unknown"}]
+    assert stop_http.reservations == [runtime._row(sent) | {"reservation": "unknown"}]
     assert saved[label] == runtime._row(sent)
+    assert active.record["stops"][stop_id][label] == saved[label]
     assert saved["phase"] == "pause-claims"
     assert posted == ([] if label == "pause" else [saved["pause"]["envelope"]])
     assert observed == []
+    assert stop_http.clock.now == (2 if stage == "transport_cap" else 30)
 
-    reopened = runtime.Runtime(Service(setup.home), client=connection)
+    owner = (
+        active
+        if stage == "transport_cap"
+        else runtime.Runtime(Service(setup.home), client=connection)
+    )
     finished = {"request_id": stop_id, "status": "stopped"}
-    assert reopened.stop(stop_id) == finished
+    assert owner.stop(stop_id) == finished
     complete = Service(setup.home).intake.lifecycle()[1]["stops"][stop_id]
     assert complete["phase"] == "complete"
     assert complete[label]["envelope"] == sent
@@ -916,18 +982,70 @@ def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
         row = complete[key]
         identifier = row["envelope"]["request_id"]
         assert row["reservation"] == "observed"
-        assert row["receipt"] == peer.responses[identifier]["core_receipt"]
-        assert runtime._joined(reopened.service, row)
+        assert row["receipt"] == setup.peer.responses[identifier]["core_receipt"]
+        assert runtime._joined(owner.service, row)
 
     assert (
         runtime.Runtime(Service(setup.home), client=connection).stop(stop_id)
         == finished
     )
-    parent["controls"][1]["code"] = "conflicting_receipt"
+    stop_http.parent["controls"][1]["code"] = "conflicting_receipt"
     with pytest.raises(IntakeError, match="receipt_conflict"):
         runtime.Runtime(Service(setup.home), client=connection).stop(stop_id)
     assert posted == [complete[key]["envelope"] for key in ("pause", "cancel")]
     assert observed == [active.record["start"]["envelope"]["request_id"]]
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_stop_http_post_timeout_replays_get_only(setup, stop_http, accepted):
+    stop_id, connection = stop_http.stop_id, stop_http.connection
+    stop_http.delay_reservation("cancel", 29)
+
+    def time_out_during_open(sent, timeout):
+        if sent["operation"] == "cancel_run":
+            assert timeout == 1
+            stop_http.clock.sleep(timeout)
+            raise TimeoutError
+
+    if accepted:
+        stop_http.opener.after_accept = time_out_during_open
+    else:
+        stop_http.opener.before_accept = time_out_during_open
+
+    assert stop_http.active.stop(stop_id) == {
+        "request_id": stop_id,
+        "status": "pending",
+        "reason": "cleanup_window_expired",
+    }
+    service = Service(setup.home)
+    saved = service.intake.lifecycle()[1]["stops"][stop_id]
+    sent = saved["cancel"]["envelope"]
+    identifier = sent["request_id"]
+    posted = [saved["pause"]["envelope"], sent]
+    assert saved["cancel"] == (runtime._row(sent) | {"reservation": "unknown"})
+    assert stop_http.posted == posted
+    assert stop_http.observed == []
+    assert (identifier in setup.peer.responses) == accepted
+
+    reopened = runtime.Runtime(service, client=connection)
+    if accepted:
+        assert reopened.stop(stop_id) == {"request_id": stop_id, "status": "stopped"}
+        complete = service.intake.lifecycle()[1]["stops"][stop_id]
+        assert complete["phase"] == "complete"
+        row = complete["cancel"]
+        assert row["envelope"] == sent
+        assert row["receipt"] == setup.peer.responses[identifier]["core_receipt"]
+        assert runtime._joined(service, row)
+        assert stop_http.observed == [
+            identifier,
+            reopened.record["start"]["envelope"]["request_id"],
+        ]
+    else:
+        with pytest.raises(SubworkflowError, match="os_http_404"):
+            reopened.stop(stop_id)
+        assert service.intake.lifecycle()[1]["stops"][stop_id] == saved
+        assert stop_http.observed == [identifier]
+    assert stop_http.posted == posted
 
 
 def test_stop_refuses_fresh_parent_receipt_conflict_before_completion(
@@ -5480,6 +5598,31 @@ def test_provider_wait_service_child_resumes_only_through_decide(request, monkey
         await_state(
             lambda: finite().parent_control(pause)["holder_joined"],
             task_problem,
+        )
+        # Retain the original Start holder join while the parent is quiescent,
+        # before the OS call observation can age out during the rest of the test.
+        start_id = initialized["start_request"]["request_id"]
+
+        def parent_start_joined():
+            proof = finite().retain_parent_joins(
+                parent_controls=(), _deadline=time.monotonic() + 30
+            )
+            assert proof["request_id"] == start_id
+            if proof["holder_joined"] is True:
+                return True
+            observations = proof["observations"]
+            if observations and observations[-1]["source"] == "core_receipt":
+                pytest.fail("parent Start holder proof unavailable at quiescent pause")
+            return None
+
+        await_state(parent_start_joined, task_problem)
+        saved_start = Service(home).intake.lifecycle()[1]["start"]
+        assert saved_start["envelope"] == initialized["start_request"]
+        assert any(
+            row["request_id"] == start_id
+            and row["source"] == "os_owned_call"
+            and row["holder_joined"] is True
+            for row in saved_start["observations"]
         )
         # Exact replay of the journaled envelope is a read of the same receipt.
         replayed = finite().parent_control(pause)
