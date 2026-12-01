@@ -92,11 +92,10 @@ def match_invocation(
 ) -> dict[str, object]:
     """Validate this command against exactly one active public invocation.
 
-    The plane's active invocation must be the single active row for that plane.
-    It must name the expected node, run under the caller's PID and cwd, and
-    launch the exact captured script. A missing or nonfinite deadline,
-    mismatch or wrong plane refuses. `public_run_ref` is the hash of the
-    observed view, retained as evidence, not as store access.
+    The plane's active pointer must select its sole reserved or active row.
+    Validate the expected node, cwd, captured script and deadline before
+    waiting for a PID. Binding requires an active row with the caller's PID.
+    `public_run_ref` is the hash of the observation, retained as evidence.
     """
     planes = cast(dict[str, dict[str, object]], view.get("planes") or {})
     plane = planes.get(expected_plane)
@@ -108,16 +107,20 @@ def match_invocation(
     rows = [
         row
         for row in cast(list[dict[str, object]], view.get("invocations") or [])
-        if row.get("plane_id") == expected_plane and row.get("status") == "active"
+        if row.get("plane_id") == expected_plane
+        and row.get("status") in ("reserved", "active")
     ]
     if len(rows) != 1 or rows[0].get("id") != active:
         raise CicdError("invocation_ambiguous")
     row = rows[0]
     if row.get("node") != expected_node:
         raise CicdError("invocation_node_mismatch")
-    if row.get("pid") is None:
-        raise CicdError("pid_unpublished")
-    if type(row.get("pid")) is not int or row["pid"] != pid:
+    published_pid = row.get("pid")
+    if published_pid is not None and (
+        row.get("status") != "active"
+        or type(published_pid) is not int
+        or published_pid != pid
+    ):
         raise CicdError("invocation_pid_mismatch")
     if row.get("cwd") != str(cwd):
         raise CicdError("invocation_cwd_mismatch")
@@ -134,6 +137,8 @@ def match_invocation(
     attempt = row.get("attempt")
     if type(attempt) is not int or attempt < 1:
         raise CicdError("invocation_ambiguous")
+    if published_pid is None:
+        raise CicdError("pid_unpublished")
     return {
         "instance_id": instance_id,
         "state_home": str(state_home),
@@ -450,8 +455,8 @@ def bind_invocation(
 
     ``execution.json`` is the consuming Plus home's bind-once descriptor. It
     pins the instance, project, host settings and captured control bytes. A
-    reserved PID is re-observed at the captured idle cadence, without another
-    watchdog. The retained observation is evidence, never a private store read.
+    PID awaiting publication is re-observed at the captured idle cadence, within
+    the same invocation's deadline. The retained observation is public evidence.
     """
     import time
 
@@ -481,6 +486,7 @@ def bind_invocation(
     for relative_name, expected in expected_hashes.items():
         if hashlib.sha256(_read(controls / relative_name)).hexdigest() != expected:
             raise CicdError("captured_control_changed")
+    awaiting_pid = None
     while True:
         observed = control.inspect_instance(instance, state_home=state_home)
         if (
@@ -495,7 +501,8 @@ def bind_invocation(
         ]
         if len(runs) != 1 or runs[0].get("status") != "running":
             raise CicdError("run_not_running")
-        view = control.inspect_run(instance, str(runs[0]["id"]), state_home=state_home)
+        run_id = str(runs[0]["id"])
+        view = control.inspect_run(instance, run_id, state_home=state_home)
         validation_ref = descriptor["validation_ref"]
         raw_validation = _read(execution_home / "project/main" / validation_ref["path"])
         if hashlib.sha256(raw_validation).hexdigest() != validation_ref["sha256"]:
@@ -518,13 +525,23 @@ def bind_invocation(
         ]
         if len(rows) != 1:
             raise CicdError("invocation_ambiguous")
-        deadline = rows[0].get("deadline")
+        row = rows[0]
+        deadline = row.get("deadline")
         if (
             isinstance(deadline, bool)
             or not isinstance(deadline, int | float)
             or not math.isfinite(deadline)
         ):
             raise CicdError("invocation_deadline_missing")
+        identity = (
+            run_id,
+            row["id"],
+            row.get("attempt"),
+            row.get("revision_id"),
+            deadline,
+        )
+        if awaiting_pid is not None and identity != awaiting_pid:
+            raise CicdError("invocation_ambiguous")
         remaining = deadline - time.time()
         if remaining <= 0:
             raise CicdError("invocation_deadline_expired")
@@ -543,6 +560,7 @@ def bind_invocation(
         except CicdError as exc:
             if exc.code != "pid_unpublished":
                 raise
+            awaiting_pid = identity
             time.sleep(min(float(descriptor["poll_seconds"]), remaining))
             continue
         raw = canonical(view)

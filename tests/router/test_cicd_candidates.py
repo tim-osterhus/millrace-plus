@@ -1,4 +1,4 @@
-"""CI v2 classified source snapshots under the shared captured path policy.
+"""CI v2 captured invocation binding and classified source snapshots.
 
 These exercise `cicd_source.snapshot_policy` directly on real filesystem trees:
 baseline links stay opaque, environment paths are never traversed, product
@@ -258,19 +258,125 @@ def test_invocation_context_refuses_any_identity_mismatch(
     assert refused.value.code == code
 
 
-def test_two_active_rows_or_stale_pointer_are_ambiguous() -> None:
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({}, "pid_unpublished"),
+        ({"pid": 4242}, "invocation_pid_mismatch"),
+        ({"node": "review"}, "invocation_node_mismatch"),
+        ({"cwd": "/elsewhere"}, "invocation_cwd_mismatch"),
+        ({"argv": ["python3", "/tmp/other.py"]}, "invocation_argv_mismatch"),
+        ({"deadline": None}, "invocation_deadline_missing"),
+        ({"attempt": 0}, "invocation_ambiguous"),
+        ({"status": "completed"}, "invocation_ambiguous"),
+        ({"status": "uncertain"}, "invocation_ambiguous"),
+    ],
+)
+def test_reserved_invocation_checks_identity_before_waiting(
+    changes: dict[str, object], code: str
+) -> None:
     from millrace_plus.cicd_candidates import match_invocation
 
-    view = _view()
-    view["invocations"][0]["status"] = "active"
+    view = _view(**({"status": "reserved", "pid": None} | changes))
+    with pytest.raises(CicdError) as refused:
+        match_invocation(view, **_BIND)
+    assert refused.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("status", "other_status"),
+    [("active", "active"), ("active", "reserved"), ("reserved", "reserved")],
+)
+def test_two_inflight_rows_are_ambiguous(status: str, other_status: str) -> None:
+    from millrace_plus.cicd_candidates import match_invocation
+
+    view = _view(status=status, pid=4242 if status == "active" else None)
+    view["invocations"][0].update(
+        status=other_status, pid=4100 if other_status == "active" else None
+    )
     with pytest.raises(CicdError) as two:
         match_invocation(view, **_BIND)
     assert two.value.code == "invocation_ambiguous"
-    stale = _view()
+
+
+@pytest.mark.parametrize("status", ["active", "reserved"])
+def test_stale_pointer_is_ambiguous(status: str) -> None:
+    from millrace_plus.cicd_candidates import match_invocation
+
+    stale = _view(status=status, pid=4242 if status == "active" else None)
     stale["planes"]["main"]["active_invocation"] = "inv-1"
     with pytest.raises(CicdError) as pointer:
         match_invocation(stale, **_BIND)
     assert pointer.value.code == "invocation_ambiguous"
+
+
+@pytest.mark.parametrize("replacement", [False, True], ids=["same", "replaced"])
+def test_bind_awaits_pid_of_same_invocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: bool
+) -> None:
+    from millrace_plus.cicd_candidates import bind_invocation
+    from millrace_plus.local_intake import canonical
+    from millrace_plus.router import control
+
+    home = tmp_path.resolve()
+    cwd = home / "project/main"
+    cwd.mkdir(parents=True)
+    script = home / "controls/scripts/step.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes(b"# captured control\n")
+    draft = {"revision_id": "rev-1", "files": {}}
+    validation = canonical({"valid": True, "draft_revision": draft})
+    (cwd / "validation.json").write_bytes(validation)
+    (home / "execution.json").write_bytes(
+        canonical(
+            {
+                "execution_home": str(home),
+                "state_home": str(home / "state"),
+                "instance_id": "inst-1",
+                "project_root": str(cwd),
+                "host_paths": {},
+                "control_hashes": {
+                    "scripts/step.py": hashlib.sha256(script.read_bytes()).hexdigest()
+                },
+                "validation_ref": {
+                    "path": "validation.json",
+                    "sha256": hashlib.sha256(validation).hexdigest(),
+                },
+                "poll_seconds": 0.001,
+            }
+        )
+    )
+    identity = {"cwd": str(cwd), "argv": ["python3", str(script), "checks"]}
+    reserved = _view(**identity, status="reserved", pid=None)
+    active = _view(**identity, id="inv-3" if replacement else "inv-2")
+    active["planes"]["main"]["active_invocation"] = active["invocations"][-1]["id"]
+    for view in (reserved, active):
+        view.update(draft_revision=draft, startup_revision_id="rev-1")
+    views = iter([reserved, active])
+    monkeypatch.setattr(
+        control,
+        "inspect_instance",
+        lambda *_args, **_kwargs: {
+            "project_root": str(cwd),
+            "host_paths": {},
+            "runs": [{"id": "run-1", "status": "running"}],
+        },
+    )
+    monkeypatch.setattr(control, "inspect_run", lambda *_args, **_kwargs: next(views))
+    args = (home, "main", "checks", script, 4242, cwd)
+    if replacement:
+        with pytest.raises(CicdError) as refused:
+            bind_invocation(*args)
+        assert refused.value.code == "invocation_ambiguous"
+        assert list(cwd.glob("*.json")) == [cwd / "validation.json"]
+    else:
+        context = bind_invocation(*args)
+        raw = canonical(active)
+        digest = hashlib.sha256(raw).hexdigest()
+        assert context["invocation_id"] == "inv-2"
+        assert context["public_run_ref"] == digest
+        assert (cwd / f"{digest}.json").read_bytes() == raw
+    assert list(views) == []
 
 
 HEAD = "a" * 40
