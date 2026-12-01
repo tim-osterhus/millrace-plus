@@ -22,7 +22,9 @@ from millrace_plus import factory_runtime as factory
 from millrace_plus import lad_service_runtime as lad
 from millrace_plus.cicd_source import filesystem_identity
 from millrace_plus.cicd_v2_runtime import V2Home, initialize, prepare
+from millrace_plus.factory_records import validate_state
 from millrace_plus.lad_service import Service
+from millrace_plus.local_intake import strict_json
 from millrace_plus.router import control
 
 
@@ -646,21 +648,86 @@ def until_jobs(fixture, count, *, statuses=None, invocation_deadline=False):
     import time
 
     expected = statuses if statuses is not None else ["succeeded"] * count
+    wait_options = {"interval": 0.5} if invocation_deadline else {}
+    timeout = ("bounded public runtime observation expired",)
+    pinned_run_id = fixture.run_id if invocation_deadline else None
 
-    def latest_view():
-        run = control.inspect_instance(fixture.instance, state_home=fixture.state)[
+    def latest_run_id():
+        return control.inspect_instance(fixture.instance, state_home=fixture.state)[
             "runs"
-        ][-1]
-        return control.inspect_run(
-            fixture.instance, run["id"], state_home=fixture.state
+        ][-1]["id"]
+
+    def assert_pinned_run_is_latest():
+        assert pinned_run_id == latest_run_id(), "Factory fixture run is not the latest"
+
+    def current_view():
+        run_id = pinned_run_id if invocation_deadline else latest_run_id()
+        return control.inspect_run(fixture.instance, run_id, state_home=fixture.state)
+
+    def timeout_evidence(home, rows, view, reason, bound):
+        actual = [row["status"] for row in rows]
+        plane = view["planes"]["factory"]
+        active_id = plane.get("active_invocation")
+        active = next(
+            (row for row in view["invocations"] if row["id"] == active_id), None
         )
+        evidence = {
+            "reason": reason,
+            "expected_job_count": count,
+            "job_count": len(rows),
+            "job_statuses": actual,
+            "expected_job_statuses": expected,
+            "run_id": view["id"],
+            "run_status": view["status"],
+            "plane_status": plane["status"],
+            "plane_cursor": plane.get("cursor"),
+            "active_invocation": (
+                {
+                    key: active[key]
+                    for key in ("node", "deadline", "status", "writer_state")
+                }
+                if active
+                else None
+            ),
+            "final_bound": bound,
+            "observed_at": time.time(),
+            "inflight_count": len(view["inflight_invocations"]),
+            "recent_transitions": [
+                {key: row[key] for key in ("node", "action", "target", "version")}
+                for row in view["transitions"][-4:]
+            ],
+        }
+        if len(rows) >= count:
+            job_id = rows[count - 1]["task_id"]
+            path = home.workspace / "jobs" / job_id / "state.json"
+            try:
+                # Read the bounded phase projection without following evidence refs.
+                state = validate_state(
+                    strict_json(factory._read_record(path, limit=64 * 1024))
+                )
+                if state["job_id"] == job_id and state["factory_id"] == home.factory_id:
+                    evidence["job_phase"] = state["phase"]
+            except Exception as phase_error:
+                evidence["job_phase_unavailable"] = type(phase_error).__name__
+        return evidence
+
+    def note_timeout(exc, home, reason, *, snapshot=None, bound=None):
+        try:
+            rows, view = snapshot if snapshot is not None else (
+                home.intake.tasks(), current_view()
+            )
+            evidence = timeout_evidence(home, rows, view, reason, bound)
+            exc.add_note("Factory wait timeout " + json.dumps(evidence))
+        except Exception as diagnostic_error:
+            exc.add_note(
+                "Factory wait diagnostic unavailable " + type(diagnostic_error).__name__
+            )
 
     def done():
-        home = factory.Home(fixture.home)
-        rows = home.intake.tasks()
+        rows = factory.Home(fixture.home).intake.tasks()
         if len(rows) != count:
             return None
-        view = latest_view()
+        view = current_view()
         if view["status"] == "paused":
             raise AssertionError(
                 json.dumps(view.get("planes"))
@@ -679,25 +746,40 @@ def until_jobs(fixture, count, *, statuses=None, invocation_deadline=False):
             raise AssertionError(json.dumps([actual, view.get("planes")]))
         return rows if actual == expected else None
 
+    if invocation_deadline:
+        assert_pinned_run_is_latest()
     try:
-        return fixture.public.until(done, seconds=1200)
+        return fixture.public.until(done, seconds=1200, **wait_options)
     except AssertionError as exc:
-        if not invocation_deadline or exc.args != (
-            "bounded public runtime observation expired",
-        ):
+        if not invocation_deadline or exc.args != timeout:
             raise
-        active = {"claimed", "running"} & {
-            row["status"] for row in factory.Home(fixture.home).intake.tasks()
-        }
-        view = latest_view()
+        assert_pinned_run_is_latest()
+        home = factory.Home(fixture.home)
+        rows = home.intake.tasks()
+        active = {"claimed", "running"} & {row["status"] for row in rows}
+        view = current_view()
         deadlines = [
             row["deadline"]
             for row in view["invocations"]
             if row["id"] in view["inflight_invocations"] and row["deadline"] is not None
         ]
         if not active or not deadlines:
+            reason = (
+                "no_claimed_or_running_job" if not active else "no_inflight_deadline"
+            )
+            note_timeout(exc, home, reason, snapshot=(rows, view))
             raise
-        return fixture.public.until(done, seconds=min(deadlines) - time.time())
+        bound = min(deadlines)
+        try:
+            return fixture.public.until(
+                done, seconds=bound - time.time(), **wait_options
+            )
+        except AssertionError as final_exc:
+            if final_exc.args == timeout:
+                note_timeout(
+                    final_exc, home, "invocation_deadline_expired", bound=bound
+                )
+            raise
 
 
 def close(fixture, run_id):

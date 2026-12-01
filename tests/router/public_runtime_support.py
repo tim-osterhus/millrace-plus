@@ -126,13 +126,16 @@ class PublicRuntime:
         self.client.capabilities(deadline=time.monotonic() + 5)
         self._start_parent()
 
-    def until(self, predicate, *, seconds=10):
+    def until(self, predicate, *, seconds=10, interval=None):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             value = predicate()
             if value:
                 return value
-            time.sleep(0.05)
+            delay = 0.05
+            if interval is not None:
+                delay = max(0, min(interval, deadline - time.monotonic()))
+            time.sleep(delay)
         raise AssertionError("bounded public runtime observation expired")
 
     def request(

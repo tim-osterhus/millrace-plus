@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from factory_support import close, provision, resume, start, task, until_jobs
@@ -818,6 +819,110 @@ def test_lad_then_expired_os_observations_allow_next_job_and_normal_stop(
         )
     finally:
         close(f, run)
+
+
+@pytest.mark.parametrize(
+    "third_status,deadline,reason",
+    [
+        ("queued", 150, "no_claimed_or_running_job"),
+        ("running", None, "no_inflight_deadline"),
+        ("running", 150, "invocation_deadline_expired"),
+        ("queued", 150, None),
+    ],
+    ids=["no-active-job", "no-deadline", "fixed-bound", "diagnostic-fallback"],
+)
+def test_factory_wait_preserves_timeout(
+    monkeypatch, tmp_path, third_status, deadline, reason
+):
+    import time
+
+    run = "factory-run"
+    statuses = ["succeeded", "failed", third_status]
+    rows = [
+        {"status": status, "task_id": str(index)}
+        for index, status in enumerate(statuses)
+    ]
+    lookups = []
+    waits = []
+    errors = [
+        AssertionError("bounded public runtime observation expired") for _ in range(2)
+    ]
+
+    def inspect_instance(instance_id, *, state_home):
+        lookups.append(len(waits))
+        return {"runs": [{"id": "earlier-run"}, {"id": run}]}
+
+    def inspect_run(instance_id, run_id, *, state_home):
+        assert run_id == run
+        extended = len(waits) == 2
+        invocation = {
+            "id": "later" if extended else "initial",
+            "node": "run_lad",
+            "deadline": 200 if extended else deadline,
+            "status": "running",
+            "writer_state": "running",
+        }
+        return {
+            "id": run,
+            "status": "running",
+            "planes": {
+                "factory": {
+                    "status": "running",
+                    "cursor": "run_lad",
+                    "active_invocation": invocation["id"],
+                }
+            },
+            "invocations": [invocation],
+            "inflight_invocations": [invocation["id"]],
+            "transitions": [{}] if reason is None else [],
+        }
+
+    def until(predicate, *, seconds, interval):
+        waits.append((seconds, interval))
+        assert predicate() is None
+        raise errors[len(waits) - 1]
+
+    home = SimpleNamespace(
+        workspace=tmp_path.resolve(), intake=SimpleNamespace(tasks=lambda: rows)
+    )
+    fixture = SimpleNamespace(
+        instance="factory",
+        home=tmp_path,
+        state=tmp_path,
+        run_id=run,
+        public=SimpleNamespace(until=until),
+    )
+    monkeypatch.setattr(factory, "Home", lambda path: home)
+    monkeypatch.setattr(control, "inspect_instance", inspect_instance)
+    monkeypatch.setattr(control, "inspect_run", inspect_run)
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "time", lambda: 100)
+        with pytest.raises(AssertionError) as caught:
+            until_jobs(
+                fixture,
+                3,
+                statuses=["succeeded", "failed", "succeeded"],
+                invocation_deadline=True,
+            )
+
+    extended = reason == "invocation_deadline_expired"
+    assert caught.value is errors[1 if extended else 0]
+    assert waits == ([(1200, 0.5), (50, 0.5)] if extended else [(1200, 0.5)])
+    assert lookups == [0, 1]
+    (note,) = caught.value.__notes__
+    if reason is None:
+        assert note == "Factory wait diagnostic unavailable KeyError"
+    else:
+        evidence = json.loads(note.removeprefix("Factory wait timeout "))
+        assert evidence["reason"] == reason
+        assert evidence["job_count"] == 3
+        assert evidence["job_statuses"] == statuses
+        assert evidence["plane_cursor"] == "run_lad"
+        assert evidence["job_phase_unavailable"] == "FileNotFoundError"
+        assert evidence["active_invocation"]["deadline"] == (
+            200 if extended else deadline
+        )
+        assert evidence["final_bound"] == (150 if extended else None)
 
 
 @pytest.mark.parametrize(
