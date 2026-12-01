@@ -230,25 +230,28 @@ def _read(
     path: Path, *, limit: int | None = None, allow_hardlinks: bool = False
 ) -> bytes:
     """Read a regular file without traversing symlinks."""
-    for parent in (path, *path.parents):
-        if parent.is_symlink():
-            raise CicdV2Error("unsafe_record_path")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(fd)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_nlink == 0
-            or (not allow_hardlinks and info.st_nlink != 1)
-        ):
-            raise CicdV2Error("unsafe_record_path")
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            raw = stream.read() if limit is None else stream.read(limit + 1)
-            if limit is not None and len(raw) > limit:
-                raise CicdV2Error("input_guard_exceeded")
-            return raw
-    finally:
-        os.close(fd)
+    for _ in range(2):
+        for parent in (path, *path.parents):
+            if parent.is_symlink():
+                raise CicdV2Error("unsafe_record_path")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise CicdV2Error("unsafe_record_path")
+            if info.st_nlink == 0:
+                # An atomic replacement can unlink the file just opened.
+                continue
+            if not allow_hardlinks and info.st_nlink != 1:
+                raise CicdV2Error("unsafe_record_path")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read() if limit is None else stream.read(limit + 1)
+                if limit is not None and len(raw) > limit:
+                    raise CicdV2Error("input_guard_exceeded")
+                return raw
+        finally:
+            os.close(fd)
+    raise CicdV2Error("unsafe_record_path")
 
 
 def _object(raw: bytes) -> dict[str, object]:

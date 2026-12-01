@@ -92,6 +92,37 @@ def test_packaged_graph_accepts_hardlinks_but_records_do_not(
         graph_digest()
 
 
+@pytest.mark.parametrize("replacements", [1, 2], ids=["retry", "retry_exhausted"])
+def test_record_read_reopens_once_after_atomic_replacement(
+    tmp_path, monkeypatch, replacements
+):
+    record = tmp_path.resolve() / "state.json"
+    record.write_bytes(b"old")
+    for index in range(replacements):
+        record.with_suffix(f".{index}.new").write_bytes(b"new")
+
+    original_open = os.open
+    opens = 0
+
+    def open_then_replace(path, *args, **kwargs):
+        nonlocal opens
+        fd = original_open(path, *args, **kwargs)
+        if path == record:
+            if opens < replacements:
+                os.replace(record.with_suffix(f".{opens}.new"), record)
+            opens += 1
+        return fd
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", open_then_replace)
+        if replacements == 1:
+            assert cd._read(record) == b"new"
+        else:
+            with pytest.raises(CicdV2Error, match="unsafe_record_path"):
+                cd._read(record)
+    assert opens == 2
+
+
 def test_retained_tree_target_has_exact_scoped_fieldset():
     assert effects._target(_retained()) == _retained()
     for broken in (
