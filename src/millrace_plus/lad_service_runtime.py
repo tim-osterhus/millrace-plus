@@ -36,6 +36,7 @@ from .subworkflow_v2 import SETTINGS, Client, _advance_bytes
 from .subworkflow_v2_records import Journal, preflight_capacity
 from .workflow_os_client import (
     WorkflowOSClient,
+    _PostDeadlineBeforeDispatch,
     load_profile,
     request_body,
     validate_call,
@@ -743,12 +744,12 @@ def _send(
     replay_create: bool = False,
 ) -> None:
     _validate_lifecycle(service, intent, record)
-    attached = [mapping(record[label]) for label in ("create", "start")]
-    attached.extend(
+    stop_rows = [
         mapping(mapping(value)[label])
         for value in mapping(record["stops"]).values()
         for label in ("pause", "cancel")
-    )
+    ]
+    attached = [mapping(record["create"]), mapping(record["start"]), *stop_rows]
     for value in mapping(record["maintenance"]).values():
         item = mapping(value)
         attached.extend(
@@ -806,15 +807,23 @@ def _send(
     if row["reservation"] == "unsent" or replay_create:
         if time.monotonic() >= deadline:
             raise SubworkflowError("observation_window_expired")
+        before_reservation = before
         row["reservation"] = "unknown"
-        _save(service, intent, before, record)
+        _save(service, intent, before_reservation, record)
         before = copy.deepcopy(record)
         _validate_lifecycle(service, intent, record)
-        response = (
-            client._submit_prevalidated(sent, deadline=deadline)
-            if type(client) is WorkflowOSClient
-            else client.submit(sent, deadline=deadline)
-        )
+        if type(client) is WorkflowOSClient:
+            try:
+                response = client._submit_prevalidated(sent, deadline=deadline)
+            except _PostDeadlineBeforeDispatch:
+                if not replay_create and any(value is row for value in stop_rows):
+                    # Restore only the reservation this call made. A failed CAS
+                    # preserves competing writes and the conservative unknown state.
+                    _save(service, intent, before, before_reservation)
+                    row["reservation"] = "unsent"
+                raise
+        else:
+            response = client.submit(sent, deadline=deadline)
     else:
         response = client.observe(sent, deadline=deadline)
     _observe_row(service, row, response)

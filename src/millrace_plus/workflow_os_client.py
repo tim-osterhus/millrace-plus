@@ -347,6 +347,13 @@ class _NoRedirect(HTTPRedirectHandler):
         raise SubworkflowError("os_redirect_refused")
 
 
+class _PostDeadlineBeforeDispatch(SubworkflowError):
+    """The caller's deadline expired before opening the POST transport."""
+
+    def __init__(self) -> None:
+        super().__init__("observation_window_expired")
+
+
 class WorkflowOSClient:
     """Reread pinned profile and bearer per request; retain no credential values."""
 
@@ -372,6 +379,8 @@ class WorkflowOSClient:
         limit = min(deadline, self.clock() + (30 if method == "GET" and call else 2))
         window_limited = limit == deadline
         if limit <= self.clock():
+            if method == "POST" and window_limited:
+                raise _PostDeadlineBeforeDispatch()
             raise SubworkflowError(
                 "observation_window_expired" if window_limited else "os_timeout"
             )
@@ -396,12 +405,14 @@ class WorkflowOSClient:
             _NoRedirect(),
             _DeadlineHTTPHandler(limit, self.clock),
         )
+        remaining = limit - self.clock()
+        if remaining <= 0:
+            if method == "POST" and window_limited:
+                raise _PostDeadlineBeforeDispatch()
+            raise SubworkflowError(
+                "observation_window_expired" if window_limited else "os_timeout"
+            )
         try:
-            remaining = limit - self.clock()
-            if remaining <= 0:
-                raise SubworkflowError(
-                    "observation_window_expired" if window_limited else "os_timeout"
-                )
             with opener.open(request, timeout=remaining) as response:
                 if response.status not in ({200, 202} if call else {200}):
                     raise SubworkflowError("os_http_status")

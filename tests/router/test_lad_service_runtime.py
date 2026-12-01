@@ -826,6 +826,110 @@ def test_stop_expired_send_resumes_without_redispatch_or_observing_joined_rows(
     assert [row["request_id"] for row in peer.observed] == observed
 
 
+@pytest.mark.parametrize("label", ["pause", "cancel"])
+def test_stop_deadline_after_reservation_before_post_allows_exact_retry(
+    setup, monkeypatch, label
+):
+    from millrace_plus import workflow_os_client
+
+    active = activate(setup)
+    peer = setup.peer
+    instance, run_id = active.record["instance_id"], active.record["run_id"]
+    parent = peer.runs[(instance, run_id)]
+    stop_id, clock = uuid.uuid4().hex, Clock()
+    credential = setup.profile.parent / "credentials.json"
+    credential.write_bytes(canonical({"token": "a" * 32}))
+    credential.chmod(0o600)
+    connection = runtime.WorkflowOSClient(
+        active.service.config["os_profile"], "local", clock=clock
+    )
+    active.connection = connection
+    active.client = runtime.LocalClient(active, connection)
+    monkeypatch.setattr(runtime.time, "monotonic", clock)
+    save = runtime._save
+    reservations, posted, observed = [], [], []
+
+    def expire_after_reservation(service, intent, before, record):
+        save(service, intent, before, record)
+        previous = before["stops"].get(stop_id)
+        if (
+            previous is not None
+            and previous[label]["reservation"] == "unsent"
+            and record["stops"][stop_id][label]["reservation"] == "unknown"
+            and not reservations
+        ):
+            concurrent = Service(setup.home).intake.lifecycle()[1]["stops"][stop_id]
+            reservations.append(concurrent[label])
+            clock.sleep(30)
+
+    @contextmanager
+    def open_request(request, *, timeout):
+        method = request.get_method()
+        if method == "OPTIONS":
+            value = capabilities()
+        elif method == "POST":
+            sent = runtime.strict_json(request.data)["request"]
+            posted.append(sent)
+            value = peer.submit(sent, deadline=clock.now + timeout)
+            parent["controls"].append(copy.deepcopy(value["core_receipt"]))
+            status = {"pause_run": "paused", "cancel_run": "cancelled"}[
+                sent["operation"]
+            ]
+            parent["status"] = peer.instances[instance]["runs"][0]["status"] = status
+        else:
+            assert method == "GET"
+            identifier = urlsplit(request.full_url).path.rsplit("/", 1)[-1]
+            observed.append(identifier)
+            if identifier not in peer.responses:
+                raise HTTPError(request.full_url, 404, "", {}, None)
+            value = peer.responses[identifier]
+        yield SimpleNamespace(status=200, read=lambda _size: canonical(value))
+
+    monkeypatch.setattr(runtime, "_save", expire_after_reservation)
+    monkeypatch.setattr(
+        workflow_os_client,
+        "build_opener",
+        lambda *_handlers: SimpleNamespace(open=open_request),
+    )
+    assert active.stop(stop_id) == {
+        "request_id": stop_id,
+        "status": "pending",
+        "reason": "cleanup_window_expired",
+    }
+    saved = Service(setup.home).intake.lifecycle()[1]["stops"][stop_id]
+    sent = saved[label]["envelope"]
+    assert reservations == [runtime._row(sent) | {"reservation": "unknown"}]
+    assert saved[label] == runtime._row(sent)
+    assert saved["phase"] == "pause-claims"
+    assert posted == ([] if label == "pause" else [saved["pause"]["envelope"]])
+    assert observed == []
+
+    reopened = runtime.Runtime(Service(setup.home), client=connection)
+    finished = {"request_id": stop_id, "status": "stopped"}
+    assert reopened.stop(stop_id) == finished
+    complete = Service(setup.home).intake.lifecycle()[1]["stops"][stop_id]
+    assert complete["phase"] == "complete"
+    assert complete[label]["envelope"] == sent
+    assert posted == [complete[key]["envelope"] for key in ("pause", "cancel")]
+    assert observed == [active.record["start"]["envelope"]["request_id"]]
+    for key in ("pause", "cancel"):
+        row = complete[key]
+        identifier = row["envelope"]["request_id"]
+        assert row["reservation"] == "observed"
+        assert row["receipt"] == peer.responses[identifier]["core_receipt"]
+        assert runtime._joined(reopened.service, row)
+
+    assert (
+        runtime.Runtime(Service(setup.home), client=connection).stop(stop_id)
+        == finished
+    )
+    parent["controls"][1]["code"] = "conflicting_receipt"
+    with pytest.raises(IntakeError, match="receipt_conflict"):
+        runtime.Runtime(Service(setup.home), client=connection).stop(stop_id)
+    assert posted == [complete[key]["envelope"] for key in ("pause", "cancel")]
+    assert observed == [active.record["start"]["envelope"]["request_id"]]
+
+
 def test_stop_refuses_fresh_parent_receipt_conflict_before_completion(
     setup, monkeypatch
 ):
@@ -1219,6 +1323,34 @@ def test_operation_expiry_during_cas_stays_unknown_and_replay_is_get_only(
         ]["call"]
         == saved
     )
+
+
+def test_stop_pre_post_expiry_preserves_concurrent_lifecycle_write(
+    setup, budgeted_http, monkeypatch
+):
+    active, clock = budgeted_http.active, budgeted_http.clock
+    stop_id = uuid.uuid4().hex
+    row = saved_stop(active, stop_id)
+    save = runtime._save
+
+    def expire_after_concurrent_join(service, intent, before, record):
+        save(service, intent, before, record)
+        if (
+            before["stops"][stop_id]["pause"]["reservation"] == "unsent"
+            and record["stops"][stop_id]["pause"]["reservation"] == "unknown"
+        ):
+            concurrent = runtime.Runtime(Service(setup.home), client=setup.peer)
+            concurrent.retain_parent_joins(parent_controls=(), _deadline=30)
+            clock.now = 30
+
+    monkeypatch.setattr(runtime, "_save", expire_after_concurrent_join)
+    with pytest.raises(IntakeError, match="lifecycle_conflict"):
+        active.stop(stop_id)
+    _, durable = Service(setup.home).intake.lifecycle()
+    assert row == durable["stops"][stop_id]["pause"]
+    assert row["reservation"] == "unknown"
+    assert runtime._joined(active.service, durable["start"])
+    assert [request[0] for request in budgeted_http.requests] == ["OPTIONS"]
 
 
 def test_send_preserves_http_subclass_submit_override(setup, monkeypatch):
