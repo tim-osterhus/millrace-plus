@@ -32,10 +32,22 @@ sdist reconstruction, independent catalog copies, and exact request replay.
 Historical manifest and domain-engine tests are retired with their removed product contracts.
 No retired tests count as passing. Current command and native fake-process regressions remain active.
 
-Public CI and the publication workflow verify the downloaded Core, OS, and
-baseline Plus artifacts by SHA-256 and unyanked status. Both jobs check that
-every collected case ran without failures or errors and that every skip
-matches the reason list below.
+Public CI verifies the downloaded Core, OS, and baseline Plus artifacts
+by SHA-256 and unyanked status. It builds the candidate once and uses those
+archives in the matched and standalone package proofs.
+
+Public CI records the two pytest collections and runs the matched inventory
+in isolated jobs. The final job checks the exact node IDs and all test phases
+across shard reports and applies the skip policy below. GitHub Actions retains
+the inventory and per-shard reports with case durations. The release branch
+uses the same Public CI run to qualify the artifacts for publication.
+
+Shard groups follow wall times from the two accepted 0.23.3 runs. Factory
+occupied 68–79 minutes, LAD workflow 25–27, LAD service runtime 13–17,
+LAD service journeys 12–14, and hosted CI delivery 10–11. Factory's longest
+cases run in separate jobs. The held-LAD expiry case advances its own OS
+worker clock after observing a real holder join. The next-job expiry case
+keeps the real five-minute OS timer.
 
 The suite uses the public OS wheel for deterministic OS client, service, and
 demo fixtures. The Factory and LAD service journeys use its

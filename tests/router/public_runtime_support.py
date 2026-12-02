@@ -68,6 +68,21 @@ def instance_hashes(home: Path, instance: str) -> dict[str, str]:
     }
 
 
+class WorkerExpiryClock:
+    """Offset only OS worker timestamps and keep real polling sleeps."""
+
+    sleep = staticmethod(time.sleep)
+
+    def __init__(self):
+        self.offset = 0.0
+
+    def monotonic(self):
+        return time.monotonic() + self.offset
+
+    def advance(self, seconds):
+        self.offset += seconds
+
+
 class PublicRuntime:
     """One owned foreground OS lifecycle and one genuinely active parent."""
 
@@ -87,6 +102,7 @@ class PublicRuntime:
         self.parent_cleanup: dict[str, object] = {}
         self.children: list[tuple[Path, str]] = []
         self.service = None
+        self.worker_expiry_clock = None
         self.started_at = time.monotonic()
 
     def start(self) -> None:
@@ -472,7 +488,7 @@ class PublicRuntime:
 
 
 @pytest.fixture
-def runtime(tmp_path, monkeypatch):
+def runtime(tmp_path, monkeypatch, request):
     os_module = pytest.importorskip(
         "millrace_os", reason="optional actual public OS/Core proof"
     )
@@ -489,6 +505,11 @@ def runtime(tmp_path, monkeypatch):
     }
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sorted(roots)))
     owned = PublicRuntime(tmp_path / "runtime")
+    if getattr(request, "param", False):
+        from millrace_os import router_workers
+
+        owned.worker_expiry_clock = WorkerExpiryClock()
+        monkeypatch.setattr(router_workers, "time", owned.worker_expiry_clock)
     write_json(
         owned.root / "environment.json",
         {

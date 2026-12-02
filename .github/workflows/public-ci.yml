@@ -15,68 +15,11 @@ env:
   PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
 
 jobs:
-  public-validation:
-    name: Public standalone validation
+  prepare:
+    name: Build and collect matched inventory
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v6
-        with:
-          version: 0.13.5
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Public standalone tests
-        run: |
-          env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with pytest --with 'hatchling==1.32.4' pytest -q \
-            tests/test_package_metadata.py \
-            tests/test_public_package_boundary.py \
-            tests/test_agent_skill_assets.py \
-            tests/test_public_test_support_boundary.py \
-            tests/router/test_catalog.py \
-            tests/router/test_catalog_settings.py
-
-      - name: Build distribution
-        run: |
-          rm -rf /tmp/millrace-plus-build
-          PYTHONDONTWRITEBYTECODE=1 uv build --out-dir /tmp/millrace-plus-build --force-pep517
-
-      - name: No millrace runtime package shipped
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import zipfile
-          wheel = next(Path('/tmp/millrace-plus-build').glob('*.whl'))
-          with zipfile.ZipFile(wheel) as archive:
-              names = sorted(archive.namelist())
-          assert not any(name.startswith('millrace/') for name in names)
-          assert any(name.startswith('millrace_plus/') for name in names)
-          assert any(name.startswith('millrace_plus/skills/') for name in names)
-          assert not any(name.startswith('millrace_workflow_package/') for name in names)
-          assert any(name.startswith('millrace_plus/workflows/') for name in names)
-          assert 'millrace_plus/router/cli.py' in names
-          assert 'millrace_plus/router/pi.py' in names
-          PY
-
-      - name: Lint
-        run: uv run --no-project --with ruff ruff check src tests
-
-      - name: Diff whitespace
-        run: git diff --check
-
-  matched-validation:
-    name: Exact Core and Plus validation
-    runs-on: ubuntu-latest
-    env:
-      CORE_WHEEL_SHA256: "bc6ccd5a3de66c32d4e9122fa467cae6f01f0fabbb541d8a83893ab40542b41a"
-      CORE_SDIST_SHA256: "b1b8123f05ea092aca38d884dc27b853acd41ca6a1ac970842b85645c140315a"
-      OS_WHEEL_SHA256: "643fed8b5cc0fea1d88db35a1e6c2a9f04bbba3eca758721e57fdec5fdceba52"
+    outputs:
+      candidate: ${{ steps.identity.outputs.candidate }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -85,125 +28,179 @@ jobs:
         with:
           version: 0.13.5
           checksum: f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
-      - name: Download and verify matched public Core and OS artifacts
+      - name: Read exact candidate identity
+        id: identity
         run: |
-          python3 - <<'PYCODE'
-          import hashlib, json, os, pathlib, urllib.request
-          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "matched-dist"
-          root.mkdir()
-          expected = {
-              "millrace-ai": {
-                  "millrace_ai-0.23.2-py3-none-any.whl": ("CORE_WHEEL_SHA256", "MILLRACE_TEST_CORE_WHEEL"),
-                  "millrace_ai-0.23.2.tar.gz": ("CORE_SDIST_SHA256", "MILLRACE_TEST_CORE_SDIST"),
-              },
-              "millrace-os": {
-                  "millrace_os-0.23.2-py3-none-any.whl": ("OS_WHEEL_SHA256", "MILLRACE_TEST_OS_PEER_WHEEL"),
-              },
-          }
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              for package, files in expected.items():
-                  url = f"https://pypi.org/pypi/{package}/0.23.2/json"
-                  with urllib.request.urlopen(url, timeout=60) as response:
-                      release = json.load(response)
-                  assert release["info"]["name"] == package
-                  assert release["info"]["version"] == "0.23.2"
-                  for name, (digest_var, path_var) in files.items():
-                      digest = os.environ[digest_var]
-                      assert digest != "0" * 64, f"{name}: digest has not been frozen"
-                      item, = [item for item in release["urls"] if item["filename"] == name]
-                      assert item["yanked"] is False, f"{name} is yanked"
-                      assert item["digests"]["sha256"] == digest, f"{name}: registry digest differs"
-                      with urllib.request.urlopen(item["url"], timeout=60) as response:
-                          raw = response.read()
-                      assert hashlib.sha256(raw).hexdigest() == digest, f"{name}: download digest differs"
-                      path = root / name
-                      path.write_bytes(raw)
-                      env.write(f"{path_var}={path}\n")
-          PYCODE
-      - name: Download immutable package replacement baseline
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python3 .github/ci/release_artifact.py candidate >> "$GITHUB_OUTPUT"
+      - name: Build distributions once
         run: |
-          python3 - <<'PYCODE'
-          import hashlib, json, os, pathlib, urllib.request
-          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "baseline-plus"
-          root.mkdir()
-          name = "millrace_plus-0.23.0-py3-none-any.whl"
-          digest = "5c2025e4f6d592bf4c927d659b4d729e17a62e49bc13f5b380de1b2d6bff480f"
-          release = json.load(urllib.request.urlopen("https://pypi.org/pypi/millrace-plus/0.23.0/json", timeout=60))
-          item, = [item for item in release["urls"] if item["filename"] == name]
-          assert item["yanked"] is False, f"{name} is yanked"
-          assert item["digests"]["sha256"] == digest
-          raw = urllib.request.urlopen(item["url"], timeout=60).read()
-          assert hashlib.sha256(raw).hexdigest() == digest
-          path = root / name
-          path.write_bytes(raw)
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write("MILLRACE_TEST_BASELINE_PLUS_WHEEL=" + str(path) + "\n")
-          PYCODE
-      - name: Cache Core backend for offline distribution proofs
-        run: uv run --no-project --python 3.12 --with 'uv_build==0.11.30' python -c 'import uv_build'
-      - name: Full matched artifact suite
+          mkdir "$RUNNER_TEMP/qualified-inputs"
+          dist="$RUNNER_TEMP/qualified-inputs/dist"
+          uv build --force-pep517 --python 3.12 --out-dir "$dist"
+          rm -f "$dist/.gitignore"
+          python3 .github/ci/release_artifact.py hashes "$dist" > "$RUNNER_TEMP/qualified-inputs/archives.json"
+      - name: Verify matched public peers and immutable upgrade baseline
+        run: python3 .github/ci/public_artifacts.py peers "$RUNNER_TEMP/qualified-inputs/peers"
+      - name: Collect active suites in separate pytest sessions
         run: |
-          set -euo pipefail
-          python3 - <<'PYCODE'
-          import tomllib
-          paths = tomllib.load(open("pyproject.toml", "rb"))["tool"]["pytest"]["ini_options"]["testpaths"]
-          sessions = ["tests/router", "tests/test_package_metadata.py", "tests/test_public_package_boundary.py",
-                      "tests/test_agent_skill_assets.py", "tests/test_public_test_support_boundary.py", "tests/demo"]
-          assert sorted(paths) == sorted(sessions), paths
-          PYCODE
-          # tests/demo runs separately: tests/demo/test_cli.py and tests/router/test_cli.py share
-          # a module basename. Service tests bind AF_UNIX sockets under tmp_path, so the base
-          # temporary directory stays short.
-          base="$(mktemp -d /tmp/mp.XXXXXX)"
-          plus_pytest() {
-            env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-project --python 3.12 \
-              --with pytest==9.1.1 --with hatchling==1.32.4 --with httpx==0.28.1 \
-              --with "$MILLRACE_TEST_CORE_WHEEL" --with "$MILLRACE_TEST_OS_PEER_WHEEL" --with . pytest "$@"
-          }
+          bundle="$RUNNER_TEMP/qualified-inputs"
           for session in main demo; do
-            if [ "$session" = main ]; then
-              set -- tests/router tests/test_package_metadata.py tests/test_public_package_boundary.py \
-                tests/test_agent_skill_assets.py tests/test_public_test_support_boundary.py
-            else
-              set -- tests/demo
-            fi
-            plus_pytest -q --collect-only "$@" > "$RUNNER_TEMP/plus-$session.ids"
-            plus_pytest -x -v -ra --basetemp="$base/$session" --junitxml="$RUNNER_TEMP/plus-$session.xml" "$@"
+            bash .github/ci/matched_test.sh "$bundle" python .github/ci/matched_suite.py \
+              collect "$session" "$RUNNER_TEMP/plus-$session.json"
           done
-          python3 - <<'PYCODE'
-          import os, xml.etree.ElementTree as ET
+          python3 .github/ci/matched_suite.py plan "$RUNNER_TEMP/plus-main.json" \
+            "$RUNNER_TEMP/plus-demo.json" "$bundle/inventory.json"
+          (cd "$bundle" && sha256sum dist/* peers/* archives.json inventory.json > checksums.sha256)
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: plus-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-inputs/
+          if-no-files-found: error
+
+  public-validation:
+    name: Public standalone validation
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: 0.13.5
+          checksum: f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: plus-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-inputs
+      - name: Public standalone tests
+        run: |
+          bundle="$RUNNER_TEMP/qualified-inputs"
+          (cd "$bundle" && sha256sum --check checksums.sha256)
+          version=$(python3 .github/ci/release_artifact.py version)
+          export MILLRACE_TEST_PLUS_WHEEL="$bundle/dist/millrace_plus-${version}-py3-none-any.whl"
+          export MILLRACE_TEST_PLUS_SDIST="$bundle/dist/millrace_plus-${version}.tar.gz"
+          env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-project --python 3.11 \
+            --with pytest==9.1.1 --with hatchling==1.32.4 pytest -q \
+            tests/test_package_metadata.py \
+            tests/test_public_package_boundary.py \
+            tests/test_agent_skill_assets.py \
+            tests/test_public_test_support_boundary.py \
+            tests/router/test_catalog.py \
+            tests/router/test_catalog_settings.py
+      - name: No millrace runtime package shipped
+        run: |
+          python3 - <<'PY'
+          import os
           from pathlib import Path
-          root = Path(os.environ["RUNNER_TEMP"])
-          # Optional proofs whose task-owned inputs CI does not supply. Any other skip fails.
-          allowed = [
-              ("tests.router.test_paperclip_plugin", "task-owned pinned Node/loader profile is unavailable"),
-              ("tests.router.test_lad_compatibility", "Exact retained old Core inputs required for v7 integration"),
-              ("tests.router.test_cicd_push_workflow", "requires the admitted B0 receiver on omarchy-1"),
-              ("tests.router.test_forge_distribution", "no real CPython 3.11 available"),
-              ("tests.router.test_forge_distribution", "unrun: no admitted artifact manifest named by"),
-              ("tests.router.test_forge_responses", "could not import 'forge'"),
-              ("tests.router.test_forge_responses", "this case requires the pinned Forge SDK"),
-              ("tests.router.test_millforge_configuration", "public digest vectors require explicit Millforge and Node"),
-              ("tests.router.test_millforge_distribution", "installed M4 proof requires explicit prebuilt artifact inputs"),
-          ]
-          for session in ("main", "demo"):
-              ids = [line for line in (root / f"plus-{session}.ids").read_text().splitlines() if "::" in line]
-              cases = list(ET.parse(root / f"plus-{session}.xml").iter("testcase"))
-              assert ids and len(cases) == len(ids), (session, len(cases), len(ids))
-              broken = [c.attrib["name"] for c in cases if c.find("failure") is not None or c.find("error") is not None]
-              assert not broken, (session, broken)
-              unknown, skipped = [], 0
-              for case in cases:
-                  skip = case.find("skipped")
-                  if skip is None:
-                      continue
-                  skipped += 1
-                  module, text = case.attrib["classname"], skip.attrib.get("message", "") + " " + (skip.text or "")
-                  if not any((module == m or module.startswith(m + ".")) and r in text for m, r in allowed):
-                      unknown.append((module, case.attrib["name"], skip.attrib.get("message")))
-              assert not unknown, unknown
-              print(session, len(cases), "cases,", skipped, "allowed skips")
-          PYCODE
-          uv run --no-project --python 3.12 --with ruff==0.15.21 ruff check src tests
-      - name: Check source unchanged
-        run: git diff --exit-code
+          from zipfile import ZipFile
+
+          wheel, = (Path(os.environ["RUNNER_TEMP"]) / "qualified-inputs/dist").glob("*.whl")
+          with ZipFile(wheel) as archive:
+              names = archive.namelist()
+          assert not any(name.startswith('millrace/') for name in names)
+          assert any(name.startswith('millrace_plus/') for name in names)
+          assert any(name.startswith('millrace_plus/skills/') for name in names)
+          assert not any(name.startswith('millrace_workflow_package/') for name in names)
+          assert any(name.startswith('millrace_plus/workflows/') for name in names)
+          assert 'millrace_plus/router/cli.py' in names
+          assert 'millrace_plus/router/pi.py' in names
+          PY
+      - name: Smoke both exact archives with matched Core and OS
+        run: |
+          bundle="$RUNNER_TEMP/qualified-inputs"
+          version=$(python3 .github/ci/release_artifact.py version)
+          for archive in "$bundle/dist/"*; do
+            python3 .github/ci/public_artifacts.py smoke "$archive" "$bundle/peers" "$version"
+          done
+      - name: Lint and check source
+        run: |
+          uv run --no-project --python 3.12 --with ruff==0.15.21 ruff check src tests .github/ci
+          git diff --check
+          test -z "$(git status --porcelain --untracked-files=all)"
+
+  matched-validation:
+    name: Exact Core and Plus validation (${{ matrix.shard }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - factory
+          - factory-expiry
+          - factory-next-lad
+          - lad-workflow
+          - lad-service
+          - lad-journeys
+          - cicd-hosted
+          - main
+          - demo
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: 0.13.5
+          checksum: f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: plus-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-inputs
+      - name: Cache build backends for offline distribution proofs
+        run: uv run --no-project --python 3.12 --with hatchling==1.32.4 --with uv_build==0.11.30 python -c 'import hatchling, uv_build'
+      - name: Run selected matched cases
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          bundle="$RUNNER_TEMP/qualified-inputs"
+          (cd "$bundle" && sha256sum --check checksums.sha256)
+          bash .github/ci/matched_test.sh "$bundle" python .github/ci/matched_suite.py \
+            run "$SHARD" "$bundle/inventory.json" "$RUNNER_TEMP/$SHARD.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: plus-results-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  qualification:
+    name: Check coverage and qualify release artifacts
+    needs: [prepare, public-validation, matched-validation]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: plus-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-inputs
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: plus-results-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/qualified-reports
+      - name: Check exact matched inventory and retained skips
+        run: |
+          bundle="$RUNNER_TEMP/qualified-inputs"
+          (cd "$bundle" && sha256sum --check checksums.sha256)
+          python3 .github/ci/matched_suite.py audit "$bundle/inventory.json" \
+            "$RUNNER_TEMP/qualified-reports" "$RUNNER_TEMP/coverage.json"
+      - name: Record release evidence for this candidate and attempt
+        if: needs.prepare.outputs.candidate == 'true'
+        run: |
+          bundle="$RUNNER_TEMP/qualified-inputs"
+          python3 .github/ci/release_artifact.py pack "$bundle/dist" "$bundle/archives.json" \
+            "$bundle/inventory.json" "$RUNNER_TEMP/coverage.json" "$RUNNER_TEMP/qualified-plus"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: needs.prepare.outputs.candidate == 'true'
+        with:
+          name: qualified-plus-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-plus/
+          if-no-files-found: error
+          retention-days: 30

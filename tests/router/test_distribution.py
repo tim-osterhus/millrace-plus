@@ -1,7 +1,7 @@
 """Installed candidate artifact proofs: exact local wheels, never a published runtime.
 
-Each proof builds the current Core and Plus checkouts offline into fresh
-test-owned directories, rebuilds the Core wheel from its sdist, and installs
+Each proof uses the supplied Core and Plus archives or builds them offline
+from the current checkouts. It rebuilds wheels from their sdists and installs
 exact local wheel files with `uv pip install --offline --no-deps --no-cache`
 into separate fresh virtual environments. Installed checks run with
 `PYTHONPATH` unset, `python -I` (or the installed console script), a temporary
@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -30,7 +31,9 @@ from millrace.router import execution
 PLUS_ROOT = Path(__file__).resolve().parents[2]
 CORE_ROOT = Path(execution.__file__).resolve().parents[3]
 VERSION = "0.23.2"
-PLUS_CANDIDATE_VERSION = "0.23.3"
+PLUS_CANDIDATE_VERSION = tomllib.loads((PLUS_ROOT / "pyproject.toml").read_text())[
+    "project"
+]["version"]
 ROUTER_REQUIREMENT = "millrace-ai<0.24.0,>=0.23.0; extra == 'router'"
 BASELINE_PLUS_WHEEL_SHA256 = (
     "5c2025e4f6d592bf4c927d659b4d729e17a62e49bc13f5b380de1b2d6bff480f"
@@ -172,15 +175,20 @@ def artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         _build(CORE_ROOT, root / "core")
     core_sdist = _one(root / "core", "*.tar.gz")
     _build(core_sdist, root / "core-from-sdist", "--wheel")
-    _build(PLUS_ROOT, root / "plus")
-    plus_sdist = _one(root / "plus", "*.tar.gz")
+    if "MILLRACE_TEST_PLUS_WHEEL" in os.environ:
+        plus_wheel = Path(os.environ["MILLRACE_TEST_PLUS_WHEEL"])
+        plus_sdist = Path(os.environ["MILLRACE_TEST_PLUS_SDIST"])
+    else:
+        _build(PLUS_ROOT, root / "plus")
+        plus_wheel = _one(root / "plus", "*.whl")
+        plus_sdist = _one(root / "plus", "*.tar.gz")
     _build(plus_sdist, root / "plus-from-sdist", "--wheel")
     return {
         "root": root,
         "core_wheel": _one(root / "core", "*.whl"),
         "core_sdist": core_sdist,
         "core_sdist_wheel": _one(root / "core-from-sdist", "*.whl"),
-        "plus_wheel": _one(root / "plus", "*.whl"),
+        "plus_wheel": plus_wheel,
         "plus_sdist": plus_sdist,
         "plus_sdist_wheel": _one(root / "plus-from-sdist", "*.whl"),
     }

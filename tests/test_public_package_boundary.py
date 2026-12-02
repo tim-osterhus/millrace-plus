@@ -142,16 +142,22 @@ def test_built_artifacts_have_durable_v022_public_text(
     tmp_path: Path, monkeypatch
 ) -> None:
     """P5 payload successor: one graph-v2 tree, no v0.22 resource API."""
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    subprocess.run(
-        ["uv", "build", "--offline", "--out-dir", str(tmp_path)],
-        cwd=PROJECT_ROOT,
-        env=env,
-        check=True,
-        capture_output=True,
-    )
-    with zipfile.ZipFile(next(tmp_path.glob("*.whl"))) as wheel:
+    if "MILLRACE_TEST_PLUS_WHEEL" in os.environ:
+        wheel_path = Path(os.environ["MILLRACE_TEST_PLUS_WHEEL"])
+        sdist_path = Path(os.environ["MILLRACE_TEST_PLUS_SDIST"])
+    else:
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        subprocess.run(
+            ["uv", "build", "--offline", "--out-dir", str(tmp_path)],
+            cwd=PROJECT_ROOT,
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        wheel_path, = tmp_path.glob("*.whl")
+        sdist_path, = tmp_path.glob("*.tar.gz")
+    with zipfile.ZipFile(wheel_path) as wheel:
         names = wheel.namelist()
         assert not any(
             n.startswith("millrace_workflow_package/") or n.startswith("millrace/")
@@ -166,8 +172,9 @@ def test_built_artifacts_have_durable_v022_public_text(
         metadata = wheel.read(
             next(n for n in names if n.endswith(".dist-info/METADATA"))
         ).decode()
-        assert "Version: 0.23.3\n" in metadata
-    with tarfile.open(next(tmp_path.glob("*.tar.gz"))) as archive:
+        version = tomllib.loads(_text("pyproject.toml"))["project"]["version"]
+        assert f"Version: {version}\n" in metadata
+    with tarfile.open(sdist_path) as archive:
         names = archive.getnames()
         assert not any("/millrace_workflow_package/" in n for n in names)
         assert any(
@@ -191,14 +198,18 @@ def test_installed_catalog_without_core_from_public_selection(tmp_path: Path) ->
     """The standalone CI selection proves installed catalog use without Core."""
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    artifacts = tmp_path / "artifacts"
-    subprocess.run(
-        ["uv", "build", "--offline", "--wheel", "--out-dir", str(artifacts)],
-        cwd=PROJECT_ROOT,
-        env=env,
-        check=True,
-        capture_output=True,
-    )
+    if "MILLRACE_TEST_PLUS_WHEEL" in os.environ:
+        wheel = Path(os.environ["MILLRACE_TEST_PLUS_WHEEL"])
+    else:
+        artifacts = tmp_path / "artifacts"
+        subprocess.run(
+            ["uv", "build", "--offline", "--wheel", "--out-dir", str(artifacts)],
+            cwd=PROJECT_ROOT,
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        wheel, = artifacts.glob("*.whl")
     venv = tmp_path / "standalone"
     subprocess.run(
         [sys.executable, "-m", "venv", "--without-pip", str(venv)],
@@ -217,7 +228,7 @@ def test_installed_catalog_without_core_from_public_selection(tmp_path: Path) ->
             "--no-cache",
             "--python",
             str(python),
-            str(next(artifacts.glob("*.whl"))),
+            str(wheel),
         ],
         env=env,
         check=True,

@@ -1,5 +1,36 @@
 # Millrace Plus release policy
 
+## Publication starting with 0.23.4
+
+1. Set the Plus package version, then push the candidate to
+   `codex/v<VERSION>-plus-release` in the Plus repository.
+2. Wait for that commit's **Public CI** run to succeed. Review the inventory,
+   shard reports, and the `qualified-plus-attempt-<N>` artifact.
+3. Tag that same commit as `v<VERSION>` while its qualified artifact remains
+   available.
+4. Check the tag workflow's **Verify public registry bytes and clean
+   installation** step for the release result.
+
+Public CI builds the wheel and sdist once. Independent runners install the
+exact wheel with the matched Core and OS wheels and run the active suite.
+Package tests exercise the exact wheel and rebuild from the exact sdist. CI
+smoke-tests both archives in fresh environments. The qualification artifact holds the original
+archives, their SHA-256 digests, and the package version, tag, commit, workflow,
+run attempt and suite inventory digest.
+
+The publisher accepts one successful same-repository push run of
+`public-ci.yml` for the exact commit and matching release branch. It checks
+the latest attempt and verifies the registered Actions archive digest and both
+distribution digests. The qualified artifact is retained for 30 days, subject
+to repository retention. If a rerun is needed, use **Re-run all jobs** so each
+artifact and shard report comes from the same attempt. Qualify again before
+tagging if the earlier artifact has expired.
+
+The tag workflow passes the verified pair to the PyPI upload job, which uses the
+`pypi` environment and OIDC. After the upload, the final job verifies both
+registry downloads against the qualification digests and installs the public
+wheel with the matched Core and OS wheels in a fresh environment.
+
 ## 0.23.3 release
 
 Check PyPI for release availability. The tagged publication workflow verifies
@@ -43,15 +74,14 @@ selected check. Keep the CI home writer-quiet during hosted effects.
 
 ### Publication checks
 
-Public CI and the `v0.23.3` publication workflow verify the public Core wheel and
-sdist and the public OS wheel by registry status and SHA-256. Both run the full
-matched Plus suite and check every collected case for failures, errors, and
+The 0.23.3 branch and tag workflows verified the public Core wheel and
+sdist and the public OS wheel by registry status and SHA-256. Both ran the full
+matched Plus suite and checked every collected case for failures, errors, and
 unexpected skips. [Public validation](public-validation.md)
 
-Publication verifies that the tag and package version match the checked commit.
-It builds Plus and checks both artifacts against the frozen SHA-256 manifest.
-An all-zero placeholder digest fails validation. The publish job checks the
-artifact set and digests again before uploading.
+Publication verified the tag and package version against the checked commit.
+The tag workflow built Plus and checked both artifacts against frozen SHA-256
+digests. The publish job rechecked the artifact set and digests before upload.
 
 The package replacement proof upgrades a digest-verified, unyanked Plus 0.23.0
 wheel to the selected 0.23.3 wheel. The test checks edited copies, sibling

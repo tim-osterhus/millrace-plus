@@ -13,7 +13,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SKILL_ROOT = PROJECT_ROOT / "src" / "millrace_plus" / "skills"
-RELEASE_IDENTITY = "0.23.3"
+RELEASE_IDENTITY = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text())[
+    "project"
+]["version"]
 PACKAGE_DOCS = (
     "docs/authoring.md",
     "docs/public-validation.md",
@@ -29,9 +31,6 @@ def test_millrace_plus_import_is_metadata_only(monkeypatch) -> None:
     import importlib.metadata
     import importlib.resources
 
-    sys.modules.pop("millrace", None)
-    sys.modules.pop("millrace_plus", None)
-
     def forbidden_entry_points(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("millrace_plus import must not load entry points")
 
@@ -42,12 +41,23 @@ def test_millrace_plus_import_is_metadata_only(monkeypatch) -> None:
     monkeypatch.setattr(importlib.resources, "files", forbidden_resource_files)
     monkeypatch.syspath_prepend(str(PROJECT_ROOT / "src"))
 
-    module = import_module("millrace_plus")
+    package_names = ("millrace", "millrace_plus")
+    prior_modules = {
+        name: sys.modules.pop(name) for name in package_names if name in sys.modules
+    }
+    try:
+        module = import_module("millrace_plus")
 
-    assert module.__version__ == RELEASE_IDENTITY
-    assert module.__all__ == ("__version__",)
-    assert "millrace" not in sys.modules
-    assert all(name.startswith("_") for name in vars(module) if name != "annotations")
+        assert module.__version__ == RELEASE_IDENTITY
+        assert module.__all__ == ("__version__",)
+        assert "millrace" not in sys.modules
+        assert all(
+            name.startswith("_") for name in vars(module) if name != "annotations"
+        )
+    finally:
+        for name in package_names:
+            sys.modules.pop(name, None)
+        sys.modules.update(prior_modules)
 
 
 def test_pyproject_declares_narrow_distribution_metadata() -> None:
@@ -55,7 +65,7 @@ def test_pyproject_declares_narrow_distribution_metadata() -> None:
 
     assert pyproject["build-system"]["build-backend"] == "hatchling.build"
     assert pyproject["project"]["name"] == "millrace-plus"
-    assert pyproject["project"]["version"] == RELEASE_IDENTITY
+    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pyproject["project"]["version"])
     assert pyproject["project"]["requires-python"] == ">=3.11"
     assert pyproject["project"].get("dependencies", []) == []
     assert pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == [
@@ -96,25 +106,30 @@ def test_sdist_includes_package_docs_and_skills(tmp_path: Path) -> None:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env.pop("PYTHONPATH", None)
-    subprocess.run(
-        [
-            "uv",
-            "build",
-            "--sdist",
-            "--out-dir",
-            str(tmp_path),
-            "--clear",
-            # v0.23 successor: uv build argv without --offline -> with --offline
-            "--offline",
-        ],
-        cwd=PROJECT_ROOT,
-        check=True,
-        env=env,
-    )
-    sdists = sorted(tmp_path.glob("*.tar.gz"))
-    assert len(sdists) == 1
+    if "MILLRACE_TEST_PLUS_SDIST" in os.environ:
+        sdist = Path(os.environ["MILLRACE_TEST_PLUS_SDIST"])
+    else:
+        subprocess.run(
+            [
+                "uv",
+                "build",
+                "--sdist",
+                "--out-dir",
+                str(tmp_path),
+                "--clear",
+                # v0.23 successor: uv build argv without --offline -> with --offline
+                "--offline",
+            ],
+            cwd=PROJECT_ROOT,
+            check=True,
+            env=env,
+        )
+        sdists = sorted(tmp_path.glob("*.tar.gz"))
+        assert len(sdists) == 1
 
-    with tarfile.open(sdists[0]) as archive:
+        sdist = sdists[0]
+
+    with tarfile.open(sdist) as archive:
         names = set(archive.getnames())
         skill_payloads = {}
         for skill_path in SKILL_ROOT.rglob("*"):
@@ -127,7 +142,14 @@ def test_sdist_includes_package_docs_and_skills(tmp_path: Path) -> None:
                 assert member is not None
                 skill_payloads[relative_path] = member.read()
 
-    assert any(name.endswith("/.github/workflows/public-ci.yml") for name in names)
+    for ci_file in (
+        "workflows/public-ci.yml",
+        "ci/release_artifact.py",
+        "ci/public_artifacts.py",
+        "ci/matched_suite.py",
+        "ci/matched_test.sh",
+    ):
+        assert any(name.endswith(f"/.github/{ci_file}") for name in names)
     for doc_path in PACKAGE_DOCS:
         assert any(name.endswith(f"/{doc_path}") for name in names)
     for skill_path in SKILL_ROOT.rglob("*"):

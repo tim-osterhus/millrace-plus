@@ -3,207 +3,47 @@ name: Publish to PyPI
 on:
   push:
     tags:
-      - v0.23.3
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "!v0.23.3"
 
 permissions:
   contents: read
 
 env:
-  SOURCE_DATE_EPOCH: "1580601600"
   PYTHONDONTWRITEBYTECODE: "1"
-  # All-zero digests mark unfrozen values; every check below refuses them.
-  # Plus: digests of the checked 0.23.3 build. Any change to an sdist member
-  # (README, docs/*.md, tests, src, public-ci.yml) requires a rebuild and refreeze.
-  EXPECTED_WHEEL_SHA256: "26a11d9bf1cefe1245488515b7ad63252aea6c5485d5b6c392fdf03fbf1763fe"
-  EXPECTED_SDIST_SHA256: "7bf4c5079d7018511f36be7c3fada7dd025f1432a93567d7fb915547d63ab528"
-  # Core: the exact public Core 0.23.2 wheel and sdist and OS 0.23.2 wheel.
-  CORE_WHEEL_SHA256: "bc6ccd5a3de66c32d4e9122fa467cae6f01f0fabbb541d8a83893ab40542b41a"
-  CORE_SDIST_SHA256: "b1b8123f05ea092aca38d884dc27b853acd41ca6a1ac970842b85645c140315a"
-  OS_WHEEL_SHA256: "643fed8b5cc0fea1d88db35a1e6c2a9f04bbba3eca758721e57fdec5fdceba52"
 
 jobs:
   validate:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v0.23.3' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.handoff.outputs.artifact-id }}
+      version: ${{ steps.qualified.outputs.version }}
+      wheel: ${{ steps.qualified.outputs.wheel }}
+      sdist: ${{ steps.qualified.outputs.sdist }}
+      wheel_sha: ${{ steps.qualified.outputs.wheel_sha }}
+      sdist_sha: ${{ steps.qualified.outputs.sdist_sha }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify release tag and package identity
-        run: |
-          python3 - <<'PYCODE'
-          import os, subprocess, tomllib
-          from pathlib import Path
-          def git(*args):
-              return subprocess.check_output(["git", *args], text=True).strip()
-          assert os.environ["GITHUB_EVENT_NAME"] == "push"
-          assert os.environ["GITHUB_REF"] == "refs/tags/v0.23.3"
-          head = git("rev-parse", "HEAD")
-          assert git("rev-parse", "refs/tags/v0.23.3^{}") == head
-          assert os.environ["GITHUB_SHA"] == head
-          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-          assert project["name"] == "millrace-plus" and project["version"] == "0.23.3"
-          PYCODE
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
-        with:
-          version: 0.13.5
-          checksum: f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
-      - name: Download and verify matched public Core and OS artifacts
-        run: |
-          python3 - <<'PYCODE'
-          import hashlib, json, os, pathlib, urllib.request
-          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "matched-dist"
-          root.mkdir()
-          expected = {
-              "millrace-ai": {
-                  "millrace_ai-0.23.2-py3-none-any.whl": ("CORE_WHEEL_SHA256", "MILLRACE_TEST_CORE_WHEEL"),
-                  "millrace_ai-0.23.2.tar.gz": ("CORE_SDIST_SHA256", "MILLRACE_TEST_CORE_SDIST"),
-              },
-              "millrace-os": {
-                  "millrace_os-0.23.2-py3-none-any.whl": ("OS_WHEEL_SHA256", "MILLRACE_TEST_OS_PEER_WHEEL"),
-              },
-          }
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              for package, files in expected.items():
-                  url = f"https://pypi.org/pypi/{package}/0.23.2/json"
-                  with urllib.request.urlopen(url, timeout=60) as response:
-                      release = json.load(response)
-                  assert release["info"]["name"] == package
-                  assert release["info"]["version"] == "0.23.2"
-                  for name, (digest_var, path_var) in files.items():
-                      digest = os.environ[digest_var]
-                      assert digest != "0" * 64, f"{name}: digest has not been frozen"
-                      item, = [item for item in release["urls"] if item["filename"] == name]
-                      assert item["yanked"] is False, f"{name} is yanked"
-                      assert item["digests"]["sha256"] == digest, f"{name}: registry digest differs"
-                      with urllib.request.urlopen(item["url"], timeout=60) as response:
-                          raw = response.read()
-                      assert hashlib.sha256(raw).hexdigest() == digest, f"{name}: download digest differs"
-                      path = root / name
-                      path.write_bytes(raw)
-                      env.write(f"{path_var}={path}\n")
-          PYCODE
-      - name: Download immutable package replacement baseline
-        run: |
-          python3 - <<'PYCODE'
-          import hashlib, json, os, pathlib, urllib.request
-          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "baseline-plus"
-          root.mkdir()
-          name = "millrace_plus-0.23.0-py3-none-any.whl"
-          digest = "5c2025e4f6d592bf4c927d659b4d729e17a62e49bc13f5b380de1b2d6bff480f"
-          release = json.load(urllib.request.urlopen("https://pypi.org/pypi/millrace-plus/0.23.0/json", timeout=60))
-          item, = [item for item in release["urls"] if item["filename"] == name]
-          assert item["yanked"] is False, f"{name} is yanked"
-          assert item["digests"]["sha256"] == digest
-          raw = urllib.request.urlopen(item["url"], timeout=60).read()
-          assert hashlib.sha256(raw).hexdigest() == digest
-          path = root / name
-          path.write_bytes(raw)
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write("MILLRACE_TEST_BASELINE_PLUS_WHEEL=" + str(path) + "\n")
-          PYCODE
-      - name: Cache pinned Core backend for offline distribution proofs
-        run: >-
-          uv run --no-project --python 3.12
-          --with 'uv_build==0.11.30'
-          python -c 'import uv_build'
-      - name: Test matched public Core and Plus source
-        run: |
-          set -euo pipefail
-          python3 - <<'PYCODE'
-          import tomllib
-          paths = tomllib.load(open("pyproject.toml", "rb"))["tool"]["pytest"]["ini_options"]["testpaths"]
-          sessions = ["tests/router", "tests/test_package_metadata.py", "tests/test_public_package_boundary.py",
-                      "tests/test_agent_skill_assets.py", "tests/test_public_test_support_boundary.py", "tests/demo"]
-          assert sorted(paths) == sorted(sessions), paths
-          PYCODE
-          # tests/demo runs separately: tests/demo/test_cli.py and tests/router/test_cli.py share
-          # a module basename. Service tests bind AF_UNIX sockets under tmp_path, so the base
-          # temporary directory stays short.
-          base="$(mktemp -d /tmp/mp.XXXXXX)"
-          plus_pytest() {
-            env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-project --python 3.12 \
-              --with pytest==9.1.1 --with hatchling==1.32.4 --with httpx==0.28.1 \
-              --with "$MILLRACE_TEST_CORE_WHEEL" --with "$MILLRACE_TEST_OS_PEER_WHEEL" --with . pytest "$@"
-          }
-          for session in main demo; do
-            if [ "$session" = main ]; then
-              set -- tests/router tests/test_package_metadata.py tests/test_public_package_boundary.py \
-                tests/test_agent_skill_assets.py tests/test_public_test_support_boundary.py
-            else
-              set -- tests/demo
-            fi
-            plus_pytest -q --collect-only "$@" > "$RUNNER_TEMP/plus-$session.ids"
-            plus_pytest -x -v -ra --basetemp="$base/$session" --junitxml="$RUNNER_TEMP/plus-$session.xml" "$@"
-          done
-          python3 - <<'PYCODE'
-          import os, xml.etree.ElementTree as ET
-          from pathlib import Path
-          root = Path(os.environ["RUNNER_TEMP"])
-          # Optional proofs whose task-owned inputs CI does not supply. Any other skip fails.
-          allowed = [
-              ("tests.router.test_paperclip_plugin", "task-owned pinned Node/loader profile is unavailable"),
-              ("tests.router.test_lad_compatibility", "Exact retained old Core inputs required for v7 integration"),
-              ("tests.router.test_cicd_push_workflow", "requires the admitted B0 receiver on omarchy-1"),
-              ("tests.router.test_forge_distribution", "no real CPython 3.11 available"),
-              ("tests.router.test_forge_distribution", "unrun: no admitted artifact manifest named by"),
-              ("tests.router.test_forge_responses", "could not import 'forge'"),
-              ("tests.router.test_forge_responses", "this case requires the pinned Forge SDK"),
-              ("tests.router.test_millforge_configuration", "public digest vectors require explicit Millforge and Node"),
-              ("tests.router.test_millforge_distribution", "installed M4 proof requires explicit prebuilt artifact inputs"),
-          ]
-          for session in ("main", "demo"):
-              ids = [line for line in (root / f"plus-{session}.ids").read_text().splitlines() if "::" in line]
-              cases = list(ET.parse(root / f"plus-{session}.xml").iter("testcase"))
-              assert ids and len(cases) == len(ids), (session, len(cases), len(ids))
-              broken = [c.attrib["name"] for c in cases if c.find("failure") is not None or c.find("error") is not None]
-              assert not broken, (session, broken)
-              unknown, skipped = [], 0
-              for case in cases:
-                  skip = case.find("skipped")
-                  if skip is None:
-                      continue
-                  skipped += 1
-                  module, text = case.attrib["classname"], skip.attrib.get("message", "") + " " + (skip.text or "")
-                  if not any((module == m or module.startswith(m + ".")) and r in text for m, r in allowed):
-                      unknown.append((module, case.attrib["name"], skip.attrib.get("message")))
-              assert not unknown, unknown
-              print(session, len(cases), "cases,", skipped, "allowed skips")
-          PYCODE
-          uv run --no-project --python 3.12 --with ruff==0.15.21 ruff check src tests
-      - name: Check clean source tree
-        run: test -z "$(git status --porcelain=v1 --untracked-files=all -- .)"
-      - name: Build
-        run: |
-          test ! -e dist
-          uv build --force-pep517 --python 3.12
-      - name: Verify selected distribution manifest
-        run: |
-          python3 - <<'PYCODE'
-          import hashlib, os
-          from pathlib import Path
-          expected = {"millrace_plus-0.23.3-py3-none-any.whl": os.environ["EXPECTED_WHEEL_SHA256"],
-                      "millrace_plus-0.23.3.tar.gz": os.environ["EXPECTED_SDIST_SHA256"]}
-          assert {p.name for p in Path("dist").iterdir() if p.name != ".gitignore"} == set(expected)
-          for name, digest in expected.items():
-              assert digest != "0" * 64, "Release artifact manifest has not been frozen"
-              actual = hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest()
-              assert actual == digest, f"{name}: expected {digest}, actual {actual}"
-          PYCODE
-      - name: Check source unchanged
-        run: git diff --exit-code
+      - name: Resolve qualified distribution bytes for the tag
+        id: qualified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/release_artifact.py resolve "$RUNNER_TEMP/pypi-distributions"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: handoff
         with:
-          name: pypi-distributions
+          name: pypi-distributions-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pypi-distributions/
           if-no-files-found: error
-          path: |
-            dist/millrace_plus-0.23.3-py3-none-any.whl
-            dist/millrace_plus-0.23.3.tar.gz
 
   publish:
     needs: validate
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v0.23.3' }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -213,21 +53,51 @@ jobs:
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: pypi-distributions
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
           path: dist/
-      - name: Verify downloaded distribution set
+      - name: Verify qualified bytes before uploading
+        env:
+          WHEEL: ${{ needs.validate.outputs.wheel }}
+          SDIST: ${{ needs.validate.outputs.sdist }}
+          WHEEL_SHA: ${{ needs.validate.outputs.wheel_sha }}
+          SDIST_SHA: ${{ needs.validate.outputs.sdist_sha }}
         run: |
-          python3 - <<'PYCODE'
-          import hashlib, os
+          python3 - <<'PY'
+          import hashlib
+          import os
           from pathlib import Path
-          assert {p.name for p in Path("dist").iterdir()} == {"millrace_plus-0.23.3-py3-none-any.whl", "millrace_plus-0.23.3.tar.gz"}
-          files = sorted(Path("dist").iterdir())
-          for path in files:
-              key = "EXPECTED_WHEEL_SHA256" if path.suffix == ".whl" else "EXPECTED_SDIST_SHA256"
-              assert os.environ[key] != "0" * 64, "Release artifact manifest has not been frozen"
-              actual = hashlib.sha256(path.read_bytes()).hexdigest()
-              assert actual == os.environ[key], f"{path.name}: expected {os.environ[key]}, actual {actual}"
-          PYCODE
+
+          expected = {os.environ[key]: os.environ[key + "_SHA"] for key in ("WHEEL", "SDIST")}
+          dist = Path("dist")
+          assert {path.name for path in dist.iterdir()} == set(expected)
+          for name, digest in expected.items():
+              assert hashlib.sha256((dist / name).read_bytes()).hexdigest() == digest, name
+          PY
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           packages-dir: dist/
+
+  verify-publication:
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    env:
+      PLUS_VERSION: ${{ needs.validate.outputs.version }}
+      WHEEL: ${{ needs.validate.outputs.wheel }}
+      WHEEL_SHA: ${{ needs.validate.outputs.wheel_sha }}
+      SDIST_SHA: ${{ needs.validate.outputs.sdist_sha }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: 0.13.5
+          checksum: f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
+      - name: Verify public registry bytes and clean installation
+        run: |
+          python3 .github/ci/public_artifacts.py published "$RUNNER_TEMP/published" \
+            "$PLUS_VERSION" "$WHEEL_SHA" "$SDIST_SHA"
+          python3 .github/ci/public_artifacts.py peers "$RUNNER_TEMP/peers" --matched-only
+          python3 .github/ci/public_artifacts.py smoke "$RUNNER_TEMP/published/$WHEEL" \
+            "$RUNNER_TEMP/peers" "$PLUS_VERSION"

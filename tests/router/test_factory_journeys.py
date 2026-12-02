@@ -764,12 +764,24 @@ def test_lad_then_expired_os_observations_allow_next_job_and_normal_stop(
         before = {
             row["envelope"]["request_id"]: row["observations"] for row in controls
         }
-        # Exercise the existing expiry, not a minimum job/model duration rule.
-        ttl = runtime.service.router_workers.observation_ttl
-        finish = time.monotonic() + ttl + 1
-        while time.monotonic() < finish:
-            time.sleep(min(10, finish - time.monotonic()))
+        # Prove the real default TTL using a fresh, joined OS observation.
+        assert runtime.worker_expiry_clock is None
         lane = Lane(factory.Home(f.home))
+        (pause,) = [
+            r["envelope"] for r in controls if r["envelope"]["operation"] == "pause_run"
+        ]
+        observed = lane.runtime.connection.observe(
+            pause, deadline=time.monotonic() + 30
+        )
+        assert (
+            observed["source"] == "os_owned_call" and observed["holder_joined"] is True
+        )
+        ttl = runtime.service.router_workers.observation_ttl
+        assert ttl == 300
+        timer_started = time.monotonic()
+        time.sleep(ttl + 1)
+        elapsed = time.monotonic() - timer_started
+        assert elapsed > ttl
         fallback = [
             lane.runtime.connection.observe(
                 row["envelope"], deadline=time.monotonic() + 30
@@ -809,6 +821,8 @@ def test_lad_then_expired_os_observations_allow_next_job_and_normal_stop(
                 {
                     "existing_ttl_seconds": ttl,
                     "jobs": [row["status"] for row in final],
+                    "real_wait_seconds": elapsed,
+                    "joined_os_observation_before_expiry": observed,
                     "original_two_jobs": [row["task_id"] for row in rows],
                     "saved_controls": before,
                     "public_after_expiry": fallback,
@@ -926,12 +940,13 @@ def test_factory_wait_preserves_timeout(
 
 
 @pytest.mark.parametrize(
-    "expiry_gap,next_lad",
+    "runtime,next_lad",
     [(False, False), (True, False), (False, True)],
     ids=["boundary", "expiry", "next-lad"],
+    indirect=["runtime"],
 )
 def test_held_lad_retains_parent_joins_across_operator_and_idle_expiry(
-    runtime, monkeypatch, expiry_gap, next_lad
+    runtime, monkeypatch, next_lad
 ):
     import time
     import uuid
@@ -1007,14 +1022,31 @@ def test_held_lad_retains_parent_joins_across_operator_and_idle_expiry(
         assert closed(child_view, attention=True)
         original_child_observations = initial_call["os_observations"]
         ttl = runtime.service.router_workers.observation_ttl
+        clock = runtime.worker_expiry_clock
+        clock_advances = []
 
         def expire_and_observe(rows):
-            if not expiry_gap:
-                return []  # Fast actual-boundary/close-failed proof, no expiry claim.
-            finish = time.monotonic() + ttl + 1
-            while time.monotonic() < finish:
-                time.sleep(min(10, finish - time.monotonic()))
+            if clock is None:
+                return []
             owner = lad.Runtime(Service(f.service.home))
+            before = [
+                owner.connection.observe(
+                    row["envelope"], deadline=time.monotonic() + 30
+                )
+                for row in rows.values()
+            ]
+            joined = [
+                item["request_id"] for item in before
+                if item["source"] == "os_owned_call" and item["holder_joined"] is True
+            ]
+            assert joined, "Each gap must expire a joined OS observation"
+            assert all(
+                item["source"] == "core_receipt" or item["holder_joined"] is True
+                for item in before
+            )
+            assert ttl == 300
+            clock.advance(ttl + 1)
+            clock_advances.append({"seconds": ttl + 1, "joined_request_ids": joined})
             values = [
                 owner.connection.observe(
                     row["envelope"], deadline=time.monotonic() + 30
@@ -1294,7 +1326,7 @@ def test_held_lad_retains_parent_joins_across_operator_and_idle_expiry(
             json.dumps(
                 {
                     "existing_ttl_seconds": ttl,
-                    "actual_expiry_gaps": 2 if expiry_gap else 0,
+                    "worker_clock_advances": clock_advances,
                     "next_lad_proof": next_proof,
                     "retained_held_boundary": proof,
                     "first_public_fallback": first_fallback,

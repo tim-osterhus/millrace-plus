@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "millrace-plus"
-version = "0.23.3"
+version = "0.23.4"
 description = "Official workflow packages and agent skill assets for Millrace."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -43,6 +43,7 @@ include = [
     "tests/test_public_test_support_boundary.py",
     "tests/README.md",
     ".github/workflows/public-ci.yml",
+    ".github/ci",
     "docs/*.md",
 ]
 
