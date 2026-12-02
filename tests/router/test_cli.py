@@ -193,14 +193,16 @@ def test_cli_refuses_non_candidate_core_with_diagnostic(
         (stub / "millrace" / "router" / "execution.py").write_text(
             'EXECUTION_CONTRACT = "millrace-router-execution/v0"\n'
         )
-    plus_src = str(Path(cli.__file__).resolve().parents[2])
-    # -S keeps site-packages (including any preinstalled legacy runtime) out.
+    # Expose only Plus. Adding its installed parent would also expose Core.
+    (stub / "millrace_plus").symlink_to(
+        Path(cli.__file__).resolve().parents[1], target_is_directory=True
+    )
     result = _run(
         "-m",
         "millrace_plus.router",
         "instance",
         "list",
-        pythonpath=os.pathsep.join([str(stub), plus_src]),
+        pythonpath=str(stub),
         flags=("-S",),
     )
     assert result.returncode == 2 and result.stdout == ""

@@ -45,9 +45,9 @@ uses the same Public CI run to qualify the artifacts for publication.
 Shard groups follow wall times from the two accepted 0.23.3 runs. Factory
 occupied 68–79 minutes, LAD workflow 25–27, LAD service runtime 13–17,
 LAD service journeys 12–14, and hosted CI delivery 10–11. Factory's longest
-cases run in separate jobs. The held-LAD expiry case advances its own OS
-worker clock after observing a real holder join. The next-job expiry case
-keeps the real five-minute OS timer.
+cases run in separate jobs. The held-LAD and next-job expiry cases observe
+real holder joins before waiting for the OS five-minute timer. Both verify
+the subsequent fallback to public Core receipts.
 
 The suite uses the public OS wheel for deterministic OS client, service, and
 demo fixtures. The Factory and LAD service journeys use its
