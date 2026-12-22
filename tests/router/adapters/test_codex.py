@@ -10,15 +10,15 @@ from typing import Any
 
 import pytest
 from codex_support import FINAL, events, fake, wire
-from millrace.router.execution import CompletionFacts
+from millrace.router.execution import CompletionFacts, RouterError
 from test_codex_configuration import request
 
 from millrace_plus.router import codex_configuration as c
 from millrace_plus.router.codex import CodexExecAdapter
 
 
-def prepared(tmp: Path, **kwargs: Any) -> tuple[Any, Path]:
-    req = replace(request(tmp), executable=str(fake(tmp, **kwargs)))
+def prepared(tmp: Path, *, pin: str = "0.163.0", **kwargs: Any) -> tuple[Any, Path]:
+    req = replace(request(tmp, pin=pin), executable=str(fake(tmp, **kwargs)))
     native = tmp / "native"
     native.mkdir(exist_ok=True)
     (native / "auth.json").write_text("{}")
@@ -124,6 +124,35 @@ def test_exact_codex_cli_version_forms(
         assert result.diagnostic == "codex_version_mismatch"
         assert result.adapter_evidence["phase"] == "preflight"
         assert mains == [] and result.stdout == b""
+
+
+@pytest.mark.parametrize("pin", ["0.163.0", "0.177.3"])
+@pytest.mark.parametrize("version", ["0.163.0", "0.177.3"])
+def test_profile_pin_controls_probe_and_saved_completion(tmp_path, pin, version):
+    plan, _ = prepared(tmp_path, pin=pin, version=version)
+    assert plan.details["expected_version"] == pin
+    mains = []
+    result = run(plan, tmp_path, started=mains.append)
+    if pin != version:
+        assert mains == []
+        assert result.diagnostic == "codex_version_mismatch"
+        assert result.adapter_evidence["observed_version"] is None
+        return
+    assert len(mains) == 1
+    assert result.classification == "completed"
+    assert result.adapter_evidence["observed_version"] == pin
+    facts = CompletionFacts(
+        plan.invocation_id, mains[0], result.stdout, result.stderr,
+        result.classification, result.writer_state, result.diagnostic, result.exit_code,
+        result.adapter_evidence, "adapter",
+    )
+    adapter = CodexExecAdapter()
+    adapter.validate_completion(plan, facts)
+    other = "0.163.0" if pin == "0.177.3" else "0.177.3"
+    with pytest.raises(RouterError, match="completion_integrity"):
+        adapter.validate_completion(plan, replace(
+            facts, evidence={**result.adapter_evidence, "observed_version": other},
+        ))
 
 
 @pytest.mark.parametrize(

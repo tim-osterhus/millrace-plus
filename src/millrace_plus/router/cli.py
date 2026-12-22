@@ -201,6 +201,7 @@ def _lad_main(argv: Sequence[str]) -> int:
                 "core-state-home",
             ):
                 child.add_argument("--" + option, required=True, type=Path)
+            child.add_argument("--host-paths", type=Path, help="JSON host-path aliases")
         elif name == "parent-control":
             child.add_argument("--request", required=True, type=Path)
         elif name == "submit":
@@ -253,6 +254,7 @@ def _lad_main(argv: Sequence[str]) -> int:
                 args.os_profile,
                 args.worker_definition,
                 args.core_state_home,
+                host_paths_file=args.host_paths,
             )
         else:
             service = Service(args.service_home)

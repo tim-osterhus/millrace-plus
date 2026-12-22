@@ -7,6 +7,7 @@ from . import require_core
 require_core()
 from millrace.router.execution import ExecutionAdapter, RouterError  # noqa: E402
 
+from .antigravity import AntigravityPrintAdapter  # noqa: E402
 from .claude import ClaudePrintAdapter  # noqa: E402
 from .codex import CodexExecAdapter  # noqa: E402
 from .droid import DroidExecAdapter  # noqa: E402
@@ -28,6 +29,8 @@ def resolve_adapter(adapter_id: str, contract: str) -> ExecutionAdapter:
         return CodexExecAdapter()
     if (adapter_id, contract) == ("claude_print", "millrace-claude-print/v1"):
         return ClaudePrintAdapter()
+    if (adapter_id, contract) == ("antigravity_print", "millrace-antigravity-print/v1"):
+        return AntigravityPrintAdapter()
     if (adapter_id, contract) == ("opencode_run", "millrace-opencode-run/v1"):
         return OpenCodeRunAdapter()
     if (adapter_id, contract) == ("droid_exec", "millrace-droid-exec/v1"):

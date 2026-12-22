@@ -217,6 +217,7 @@ NATIVE_BINDINGS = {
     "opencode_run": "millrace-opencode-run/v1",
     "claude_print": "millrace-claude-print/v1",
     "droid_exec": "millrace-droid-exec/v1",
+    "antigravity_print": "millrace-antigravity-print/v1",
 }
 # Droid permissions depend on captured profile bytes. Structural validation
 # cannot establish write authority; runtime admission checks those exact bytes.

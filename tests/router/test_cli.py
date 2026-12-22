@@ -398,15 +398,16 @@ def test_subworkflow_cancel_valid_v2_skips_core(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["format"].endswith("/v2")
 
 
+@pytest.mark.parametrize("explicit_host_paths", [False, True])
 def test_lad_init_and_decision_cli_are_thin_public_dispatch(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, explicit_host_paths
 ):
     from millrace_plus import lad_service_runtime
 
     calls = []
 
-    def initialize(*args):
-        calls.append(args)
+    def initialize(*args, host_paths_file):
+        calls.append((args, host_paths_file))
         return {"activation_ready": True, "instance_id": "a" * 32}
 
     monkeypatch.setattr(lad_service_runtime, "initialize", initialize)
@@ -426,11 +427,14 @@ def test_lad_init_and_decision_cli_are_thin_public_dispatch(
         values,
     ):
         argv.extend(["--" + name, str(value)])
+    host_paths = tmp_path / "host-paths.json" if explicit_host_paths else None
+    if host_paths is not None:
+        argv.extend(["--host-paths", str(host_paths)])
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit) as result:
         cli.cli()
     assert result.value.code == 0
-    assert calls == [tuple(values)]
+    assert calls == [(tuple(values), host_paths)]
     output = capsys.readouterr()
     assert json.loads(output.out)["activation_ready"] is True and output.err == ""
 

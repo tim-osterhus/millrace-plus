@@ -1,0 +1,53 @@
+# Antigravity CLI adapter
+
+Plus provides `antigravity_print` / `millrace-antigravity-print/v1` for one
+fresh Antigravity CLI 1.6.2 turn on Linux with `gemini-4-neon-high`.
+Install the optional `agy` executable and prepare its cached Google
+subscription login in the selected user's home before dispatch. Use Core
+0.23.2 or later with the public `owned-process-v1` helper.
+
+List the following profile and the task prompt in the graph's `control_files`.
+The graph binding selects the executable and profile.
+
+```json
+{
+  "adapter": "antigravity_print",
+  "contract": "millrace-antigravity-print/v1",
+  "executable": "agy",
+  "config": {"profile": "profiles/agy.json"}
+}
+```
+
+The captured `profiles/agy.json` selects the exact model.
+
+```json
+{"format": "millrace-antigravity-print-profile/v1", "model": "gemini-4-neon-high"}
+```
+
+Set the node's `invoke.binding` to the binding name and its `invoke.config`
+to `{"prompt":"prompts/review.md"}`. Use `result: "json-v1"` and declare the
+valid outcomes. The captured profile is the only model setting. Declare the
+environment names the native login and task need, typically `HOME` and
+`PATH`. Use a known executable or host locator when selecting an installation.
+The adapter refuses explicit API key, ADC and known route override variables.
+
+Plus first checks `agy --version` against 1.6.2. Then it passes one wrapped
+user message as newline-delimited JSON on stdin and closes the pipe. The
+prompt body is absent from argv. The model is selected by
+`--model gemini-4-neon-high`. The CLI receives session-only full tool
+permissions, including an unrestricted terminal and access outside the
+current workspace. Use a trusted, isolated checkout and a work order that
+limits the review to its declared inputs and result writes.
+
+Success requires an opening event with the selected model and
+`always-proceed` permission mode, one matching terminal `SUCCESS` event,
+zero exit, and natural process group closure. Core parses the exact terminal
+response and selects the outcome. Progress, raw diagnostic text and native
+tool output are excluded from the completion payload. Failure records
+retain fixed codes, byte counts and stream digests. Foreground closure
+leaves detached work and external effects unknown.
+
+See Google's [headless CLI documentation](https://antigravity.google/docs/cli/headless/)
+for stdin and stream framing. A reported model and version identify CLI
+observations. A separate installed proof establishes actual account
+entitlement and usable access to the review inputs.

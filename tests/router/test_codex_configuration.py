@@ -19,10 +19,12 @@ from millrace.router.execution import (
 )
 
 
-def request(tmp: Path, *, prompt: bytes = b"Review.") -> InvocationRequest:
+def request(
+    tmp: Path, *, prompt: bytes = b"Review.", pin: str = "0.163.0",
+) -> InvocationRequest:
     profile = {
         "format": "millrace-codex-exec-profile/v1",
-        "codex_version": "0.163.0",
+        "codex_version": pin,
         "codex_home": "native",
         "auth_mode": "chatgpt",
         "sandbox": "workspace-write",

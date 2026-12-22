@@ -365,6 +365,7 @@ def _process(
     poll: Callable[[], bool],
     started: Callable[[int], None],
     *,
+    expected_version: str | None = None,
     prompt: bytes | None = None,
     stream: Stream | None = None,
     final_path: str | None = None,
@@ -423,10 +424,12 @@ def _process(
         if transport is not None:
             return
         if probe:
+            assert expected_version is not None
+            expected = f"codex-cli {expected_version}".encode()
             if code == 0 and bytes(version) in {
-                b"codex-cli 0.163.0",
-                b"codex-cli 0.163.0\n",
-                b"codex-cli 0.163.0\r\n",
+                expected,
+                expected + b"\n",
+                expected + b"\r\n",
             }:
                 transport, raw = "completed", bytes(version)
             else:
@@ -556,7 +559,7 @@ class CodexExecAdapter:
             return AdapterResult(
                 b"", b"", "execution_failure", "stopped", failure, None, evidence
             )
-        # Codex 0.163.0 errors are message-only: the status is always typed null.
+        # This contract exports a typed null for Codex error status.
         return nd.export_result(
             self._run(plan, details, cwd, env, deadline, poll, on_started),
             plan=plan,
@@ -611,8 +614,15 @@ class CodexExecAdapter:
                 None,
                 evidence,
             )
+        expected_version = cast(str, details["expected_version"])
         probe = _process(
-            (plan.argv[0], "--version"), cwd, native_env, deadline, poll, lambda _: None
+            (plan.argv[0], "--version"),
+            cwd,
+            native_env,
+            deadline,
+            poll,
+            lambda _: None,
+            expected_version=expected_version,
         )
         evidence["probe_pid"] = probe.pid
         evidence["stderr_truncated"] = probe.truncated
@@ -636,7 +646,7 @@ class CodexExecAdapter:
                 probe.code,
                 evidence,
             )
-        evidence["observed_version"] = c.CODEX_VERSION
+        evidence["observed_version"] = expected_version
         if os.path.lexists(str(details["final_path"])):
             evidence["failure_code"] = "codex_final_exists"
             stderr, evidence["stderr_truncated"] = _stderr(

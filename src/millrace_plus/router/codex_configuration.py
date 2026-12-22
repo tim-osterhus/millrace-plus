@@ -41,7 +41,7 @@ RESULT_FORMAT = "millrace-codex-exec-result/v1"
 LAUNCH_FORMAT_V2 = "millrace-codex-exec-launch/v2"
 RESULT_FORMAT_V2 = "millrace-codex-exec-result/v2"
 BRIDGE_FAILURES = frozenset("codex_" + code for code in nd.PREFLIGHT_FAILURES)
-CODEX_VERSION = "0.163.0"
+CODEX_VERSIONS = ("0.163.0", "0.177.3")
 CONTROL_LIMIT = 1048576
 EVENT_LIMIT = 16777216
 LINE_LIMIT = 1048576
@@ -124,7 +124,7 @@ def profile(raw: bytes) -> dict[str, object]:
     )
     if obj["format"] != PROFILE_FORMAT:
         raise RouterError("invalid_codex_profile")
-    if obj["codex_version"] != CODEX_VERSION:
+    if obj["codex_version"] not in CODEX_VERSIONS:
         raise RouterError("unsupported_codex_version")
     identifier(obj["codex_home"])
     if obj["auth_mode"] != "chatgpt" or (
@@ -307,7 +307,7 @@ def plan(request: InvocationRequest) -> LaunchPlan:
         "schema_sha256": digest(schema),
         "final_path": final_path,
         "codex_home": native_home,
-        "expected_version": CODEX_VERSION,
+        "expected_version": parsed["codex_version"],
         "auth_mode": "chatgpt",
         "sandbox": parsed["sandbox"],
         "event_limit": EVENT_LIMIT,
@@ -343,7 +343,7 @@ def launch_details(plan: LaunchPlan) -> dict[str, object]:
         obj = fields(plan.details, LAUNCH_FIELDS)
     if (
         obj["format"] not in (LAUNCH_FORMAT, LAUNCH_FORMAT_V2)
-        or obj["expected_version"] != CODEX_VERSION
+        or obj["expected_version"] not in CODEX_VERSIONS
         or obj["auth_mode"] != "chatgpt"
         or (not isinstance(obj["sandbox"], str) or obj["sandbox"] not in SANDBOXES)
         or (obj["event_limit"], obj["line_limit"], obj["final_limit"])
@@ -433,7 +433,9 @@ def _bridge_evidence(
 
 def validate_completion(plan: LaunchPlan, completion: CompletionFacts) -> None:
     try:
-        selected = bridge(launch_details(plan))
+        details = launch_details(plan)
+        selected = bridge(details)
+        expected_version = details["expected_version"]
         e = fields(
             completion.evidence,
             EVIDENCE_FIELDS | (nd.EVIDENCE_FIELDS if selected is not None else set()),
@@ -443,7 +445,7 @@ def validate_completion(plan: LaunchPlan, completion: CompletionFacts) -> None:
             or e["invocation_id"] != plan.invocation_id
             or e["format"] != (RESULT_FORMAT if selected is None else RESULT_FORMAT_V2)
             or e["phase"] not in {"preflight", "invocation"}
-            or e["observed_version"] not in {None, CODEX_VERSION}
+            or e["observed_version"] not in (None, expected_version)
             or e["protocol_state"]
             not in {"not_started", "incomplete", "invalid", "settled"}
             or type(e["stderr_truncated"]) is not bool
@@ -483,7 +485,7 @@ def validate_completion(plan: LaunchPlan, completion: CompletionFacts) -> None:
                 raise RouterError("completion_integrity")
         elif (
             not _positive(e["probe_pid"])
-            or e["observed_version"] != CODEX_VERSION
+            or e["observed_version"] != expected_version
             or e["protocol_state"] == "not_started"
         ):
             raise RouterError("completion_integrity")

@@ -76,6 +76,7 @@ def _selection(identifier: str, adapter: str = "command") -> dict[str, object]:
         "command": "millrace-command/v1",
         "droid_exec": "millrace-droid-exec/v1",
         "codex_exec": "millrace-codex-exec/v1",
+        "antigravity_print": "millrace-antigravity-print/v1",
     }[adapter]
     native = adapter != "command"
     return {
@@ -281,14 +282,24 @@ def test_droid_role_structure_requires_separate_profile_content_admission() -> N
     _refused(value, "invalid_role_bindings")
 
 
-def test_native_binding_requires_captured_profile_and_known_contract() -> None:
+@pytest.mark.parametrize(
+    ("role", "adapter"),
+    [("repair", "codex_exec"), ("review", "antigravity_print")],
+)
+def test_native_binding_requires_captured_profile_and_known_contract(
+    role: str, adapter: str
+) -> None:
     value = config()
-    native = _selection("codex-fix", "codex_exec")
-    value["role_bindings"]["repair"] = native | {"profile_ref": None}
+    native = _selection("native-role", adapter)
+
+    def select(selection: dict[str, object]) -> None:
+        value["role_bindings"][role] = [selection] if role == "review" else selection
+
+    select(native)
+    validate_config(value)
+    select(native | {"profile_ref": None})
     _refused(value, "invalid_role_bindings")
-    value["role_bindings"]["repair"] = native | {
-        "binding": native["binding"] | {"contract": "millrace-codex-exec/v9"}
-    }
+    select(native | {"binding": native["binding"] | {"contract": "unsupported/v1"}})
     _refused(value, "unsupported_binding")
 
 

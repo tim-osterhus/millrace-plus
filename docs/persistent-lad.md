@@ -353,6 +353,14 @@ millrace-plus lad stop --service-home ABS --request-id UUID_HEX
 millrace-plus lad parent-control --service-home ABS --request FILE
 ```
 
+Use `lad init --host-paths FILE` when the pinned worker needs host-path aliases
+for a native adapter. Supply a JSON object mapping names to canonical absolute
+paths, for example `{"codex_home":"/home/operator/.codex"}`. The Service pins
+these locators in the parent settings and reuses those settings for its workers.
+The Service reserves the `lad_target` alias for the `--target` root. An explicit
+mapping on retry must match the saved aliases. Keep credential contents out of
+this file.
+
 `--service-home` must be a short canonical path chosen before initialization.
 Plus binds the service-owned datagram socket at `<service-home>/intake.sock`.
 The full filesystem-encoded pathname must fit the host's Unix-domain socket limit.

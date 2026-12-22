@@ -152,6 +152,37 @@ def test_init_pin_and_handshake_precede_start_and_preserve_dirty_target(setup):
     assert f.peer.allocations == 1
 
 
+def test_init_pins_explicit_host_paths_and_refuses_changes_or_target_override(setup):
+    f = setup
+    native_home = f.core.parent / "native"
+    native_home.mkdir()
+    paths = f.core.parent / "host-paths.json"
+
+    def init():
+        return runtime.initialize(
+            f.home, f.target, f.profile, f.definition, f.core,
+            host_paths_file=paths, client=f.peer,
+        )
+
+    paths.write_bytes(canonical({"lad_target": str(native_home)}))
+    with pytest.raises(IntakeError, match="reserved_host_path"):
+        init()
+    assert not f.home.exists() and f.peer.sent == []
+
+    paths.write_bytes(canonical({"codex_home": str(native_home)}))
+    created = init()
+    expected = {"lad_target": str(f.target), "codex_home": str(native_home)}
+    assert f.peer.sent[0]["payload"]["host_paths"] == expected
+    intent, _ = Service(f.home).intake.lifecycle()
+    assert intent["settings"]["host_paths"] == expected
+    assert init() == initialize(f) == created
+
+    paths.write_bytes(canonical({"codex_home": str(f.target)}))
+    with pytest.raises(IntakeError, match="initialization_conflict"):
+        init()
+    assert f.peer.allocations == 1
+
+
 @pytest.mark.parametrize(
     "fault", ["wrong-home", "wrong-settings", "local-read-failure"]
 )

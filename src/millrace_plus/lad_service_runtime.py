@@ -103,6 +103,15 @@ def _settings(target: Path) -> dict[str, object]:
     }
 
 
+def _extra_host_paths(path: Path) -> dict[str, str]:
+    value = strict_json(_read_exact(_path(str(path)), limit=65536))
+    if not isinstance(value, dict) or any(not name or "\0" in name for name in value):
+        raise IntakeError("invalid_host_paths")
+    if "lad_target" in value:
+        raise IntakeError("reserved_host_path")
+    return {name: str(_path(locator)) for name, locator in value.items()}
+
+
 def _unfinished_continuation_ready(
     state: dict[str, object], run: dict[str, object], resume_plane: str | None
 ) -> bool:
@@ -890,6 +899,7 @@ def initialize(
     definition_file: Path,
     core_state_home: Path,
     *,
+    host_paths_file: Path | None = None,
     client: Client | None = None,
 ) -> dict[str, object]:
     """Register one parent and verify the local/OS identity before exposing start."""
@@ -903,6 +913,10 @@ def initialize(
     profile = load_profile(profile_ref)
     definition = _definition(strict_json(_read_exact(_path(str(definition_file)))))
     settings = _settings(target)
+    if host_paths_file is not None:
+        settings["host_paths"] = mapping(settings["host_paths"]) | _extra_host_paths(
+            host_paths_file
+        )
     for root in (
         target,
         home,
@@ -928,6 +942,10 @@ def initialize(
             or service.config["target_root"] != str(target)
             or service.config["os_profile"] != profile_ref
             or service.config["worker_definition"] != definition
+            or (
+                host_paths_file is not None
+                and mapping(intent["settings"])["host_paths"] != settings["host_paths"]
+            )
         ):
             raise IntakeError("initialization_conflict")
     else:

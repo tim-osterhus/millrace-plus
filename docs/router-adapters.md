@@ -24,6 +24,14 @@ into existing execution-v2 / `json-v1`. Configuration, timing and conservative
 writer holds are documented in [Millforge adapter](millforge-adapter.md).
 Offline verification does not qualify a live adapter route.
 
+## Antigravity CLI
+
+`antigravity_print` / `millrace-antigravity-print/v1` runs one fresh
+Antigravity CLI 1.6.2 turn on Linux using the existing subscription and
+the exact model `gemini-4-neon-high`. See the
+[Antigravity CLI adapter guide](antigravity-print-adapter.md) for captured
+inputs, session permissions and completion evidence.
+
 ## Forge runner
 
 The optional `forge_runner` adapter accepts `millrace-forge-runner/v1`,
@@ -270,8 +278,9 @@ uncertainty: Core retains the counted invocation and project hold, pauses
 
 ## Codex Exec Configuration (Graph v3)
 
-The `codex_exec` adapter selects `millrace-codex-exec/v1`, pinned to public
-Codex CLI 0.163.0. Historical 0.153.2 profiles and stores remain paired with
+The `codex_exec` adapter selects `millrace-codex-exec/v1` and accepts either
+Codex CLI 0.163.0 or 0.177.3 as an exact profile pin. Select the corresponding
+executable for each binding. Historical 0.153.2 profiles and stores remain paired with
 their exact accepted runtime artifacts; no migration is provided.
 Use the same facade and controls as Pi. A binding contains:
 
@@ -286,6 +295,10 @@ another settings layer supplies them:
 ```json
 {"format":"millrace-codex-exec-profile/v1","codex_version":"0.163.0","codex_home":"codex_home","auth_mode":"chatgpt","sandbox":"workspace-write","model":"your-model","reasoning_effort":"low"}
 ```
+
+Set `codex_version` to `"0.177.3"` to select that CLI version. The version probe
+must match the captured profile before dispatch. The installed proof for one
+version applies to that exact version and selected route.
 
 Supply `codex_home` through the instance `host_paths` map. It names an existing
 absolute directory with a readable regular `auth.json`. Preparation checks
@@ -613,9 +626,9 @@ export after a crash or adapter exception is never diagnostic evidence.
   - a timeout, cancellation, spawn, probe or output-limit failure;
   - an invalid envelope;
   - prose in `result`, `errors` or stderr.
-- **Codex** (`codex-exec-jsonl/v1`, pinned 0.163.0). The status is always `null`.
-  Its `error.message` and `turn.failed.error.message` events carry no structured
-  cause, and no message text is inspected.
+- **Codex** (`codex-exec-jsonl/v1`, profile-pinned 0.163.0 or 0.177.3).
+  The bridge records status as `null` for both versions and ignores native
+  error message text when making that projection.
 
 Neither record keeps error prose, stderr or stdout. A typed status is an
 observation, not a classification. Policy over these records belongs to the

@@ -159,6 +159,7 @@ def test_built_artifacts_have_durable_v022_public_text(
         sdist_path, = tmp_path.glob("*.tar.gz")
     with zipfile.ZipFile(wheel_path) as wheel:
         names = wheel.namelist()
+        assert "millrace_plus/router/antigravity.py" in names
         assert not any(
             n.startswith("millrace_workflow_package/") or n.startswith("millrace/")
             for n in names
@@ -182,6 +183,7 @@ def test_built_artifacts_have_durable_v022_public_text(
             for n in names
         )
         assert any(n.endswith("/docs/catalog.md") for n in names)
+        assert any(n.endswith("/docs/antigravity-print-adapter.md") for n in names)
 
 
 def test_all_conformance_modules_are_in_normal_pytest_collection() -> None:

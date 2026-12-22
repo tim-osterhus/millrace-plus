@@ -7,6 +7,8 @@ Public modules:
 - `millrace_plus.router.pi`: the `pi_json` / `millrace-pi-json/v1` adapter.
 - `millrace_plus.router.codex`: the `codex_exec` / `millrace-codex-exec/v1` adapter.
 - `millrace_plus.router.claude`: `claude_print` / `millrace-claude-print/v1`.
+- `millrace_plus.router.antigravity`: `antigravity_print` /
+  `millrace-antigravity-print/v1` for Antigravity CLI 1.6.2 on Linux.
 - `millrace_plus.router.opencode`: `opencode_run` / `millrace-opencode-run/v1`.
 - `millrace_plus.router.droid`: `droid_exec` / `millrace-droid-exec/v1`,
   profile-selected `read_only`/`auto_medium`; native qualification is separate.
