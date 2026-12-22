@@ -45,6 +45,26 @@ Use the existing `cicd prepare` operation on the validation home with
 pinned control asset. Preparation owns metadata and its lifetime claim, starts
 no Core instance or writer, and supplies an UNAPPROVED authority suggestion.
 
+If the selected repository has a public tracked file whose name is reserved by
+the credential guard, an operator may review the committed bytes and pin it as
+immutable baseline source. In the CI config, place the exact Git commit in
+`source_policy.immutable_public_files.anchor_head` and list each literal path
+and the SHA-256 of its raw committed blob bytes in
+`source_policy.immutable_public_files.entries` as
+`{ "source_path": ..., "sha256": ... }`.
+The anchor must be the Factory anchor. The file must be a regular tracked file
+with the exact committed bytes and mode in both lanes. These bytes can appear
+in retained candidate trees, so select only files confirmed public. Standalone
+CI has no such selection.
+
+Pinned files remain source under the shared path policy. Additions, edits,
+deletions, renames or mode changes of credential-classified paths remain
+forbidden in candidate deltas. The capture holds on a missing or changed pin,
+a different anchor, an unapproved credential-classified source file or symlink,
+or a path policy that would mask tracked source. Git metadata and owner markers
+remain outside this selection. Capture the pins before initialization and keep
+the prepared configuration immutable.
+
 Write a `millrace-plus-factory-config/v1` configuration matching the selected
 specification. It pins both lane identities, the anchor, scope/risk policy,
 shared path policy, CI check policy, optional engineering profile/snapshot and

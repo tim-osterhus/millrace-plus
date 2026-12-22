@@ -18,10 +18,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from . import check_contracts as cc
 from .cicd_records import CicdError
 from .cicd_source import (
+    _git_read,
     baseline_links,
     filesystem_identity,
+    git_head,
     source_identity,
     write_exact,
 )
@@ -29,6 +32,7 @@ from .cicd_v2_records import (
     BEFORE,
     DELTA,
     TREE,
+    structural_forbidden,
     tree_digest,
     validate_before,
     validate_delta,
@@ -50,6 +54,7 @@ __all__ = [
     "accept_materialization",
     "accept_candidate_role",
     "accept_candidate_review",
+    "retain_candidate_payloads",
     "retain_payloads",
     "tree_manifest",
     "tree_delta",
@@ -177,18 +182,83 @@ def retain_payloads(
     refs: dict[str, dict[str, object]] = {}
     source = cast(dict[str, dict[str, object]], view["source"])
     for path in sorted(source):
-        descriptor = os.open(target / path, os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            with os.fdopen(descriptor, "rb", closefd=False) as stream:
-                raw = stream.read()
-        finally:
-            os.close(descriptor)
+        descriptor = os.open(target / path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != source[path]["mode"]
+            ):
+                raise CicdError("source_changed")
+            raw = stream.read()
         content = hashlib.sha256(raw).hexdigest()
         if content != source[path]["sha256"]:
             raise CicdError("source_changed")
         write_exact(bundle / "payloads" / content, raw, "payload_conflict")
         refs[path] = {"path": f"payloads/{content}", "sha256": content}
     return refs
+
+
+def retain_candidate_payloads(
+    home: V2Home, target: Path, view: Mapping[str, object]
+) -> dict[str, dict[str, object]]:
+    """Retain structural-name source only with an explicit immutable Git pin."""
+    source = cast(Mapping[str, dict[str, object]], view["source"])
+    policy = cast(dict[str, object], home.config.get("source_policy", {}))
+    selection = cast(dict[str, object] | None, policy.get("immutable_public_files"))
+    approved: set[str] = set()
+    if policy.get("mode") == "factory" and selection is not None:
+        approved = _verify_immutable_public_files(home, target, source, selection)
+    links = cast(Mapping[str, object], view["links"])
+    if any(
+        structural_forbidden(path) and path not in approved
+        for path in source.keys() | links.keys()
+    ):
+        raise CicdError("structural_source_path_forbidden")
+    return retain_payloads(target, view, home.workspace)
+
+
+def _verify_immutable_public_files(
+    home: V2Home,
+    target: Path,
+    source: Mapping[str, dict[str, object]],
+    selection: Mapping[str, object],
+) -> set[str]:
+    head = str(selection["anchor_head"])
+    if git_head(target) != head:
+        raise CicdError("immutable_public_anchor_mismatch")
+    listing = _git_read(
+        target, ["--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", head], 30
+    )
+    tracked: dict[str, tuple[str, str, str]] = {}
+    for record in listing.split(b"\0"):
+        if record:
+            metadata, path = record.split(b"\t", 1)
+            mode, kind, oid = metadata.decode("ascii").split(" ")
+            tracked[os.fsdecode(path)] = (mode, kind, oid)
+    try:
+        cc.require_source(home.policy, tracked)
+    except cc.CheckContractError as exc:
+        raise CicdError(exc.code) from exc
+    approved: set[str] = set()
+    for entry in cast(list[dict[str, str]], selection["entries"]):
+        path, expected = entry["source_path"], entry["sha256"]
+        file = source.get(path)
+        mode, kind, oid = tracked.get(path, ("", "", ""))
+        permissions = {"100644": 0o644, "100755": 0o755}.get(mode)
+        if (
+            file is None
+            or kind != "blob"
+            or permissions is None
+            or file["mode"] != permissions
+            or file["sha256"] != expected
+        ):
+            raise CicdError("immutable_public_file_mismatch")
+        blob = _git_read(target, ["--no-replace-objects", "cat-file", "blob", oid], 30)
+        if hashlib.sha256(blob).hexdigest() != expected:
+            raise CicdError("immutable_public_file_mismatch")
+        approved.add(path)
+    return approved
 
 
 def tree_manifest(
@@ -353,7 +423,8 @@ def apply_delta(
     """
     pending: list[tuple[str, Mapping[str, object] | None, bytes | None]] = []
     already: list[str] = []
-    for change in cast(list[dict[str, object]], delta["changes"]):
+    checked = validate_delta(dict(delta))
+    for change in cast(list[dict[str, object]], checked["changes"]):
         path = str(change["path"])
         first, second = ("after", "before") if inverse else ("before", "after")
         source = cast(dict[str, object] | None, change[first])
@@ -575,20 +646,15 @@ def bind_invocation(
 
 
 def _tree(home, root: Path) -> dict[str, object]:
-    from .cicd_source import git_head, snapshot_policy
+    from .cicd_source import snapshot_policy
 
     view = snapshot_policy(root, home.policy, home.guards)
-    from .cicd_v2_records import structural_forbidden
-
-    if any(structural_forbidden(path) for path in view["source"]):
-        raise CicdError("structural_source_path_forbidden")
-    payloads = retain_payloads(root, view, home.workspace)
     return tree_manifest(
         view,
         repository=str(home.config["repository"]),
         anchor_head=git_head(root),
         policy_ref=home.config["path_policy_ref"],
-        payload_refs=payloads,
+        payload_refs=retain_candidate_payloads(home, root, view),
     )
 
 

@@ -534,7 +534,7 @@ class Runtime:
             policy_ref=self.home.ci.config["path_policy_ref"],
             environment_ref=self.home.ci.retain({"environment": view["environment"]}),
             foreign_dirty=development["foreign_dirty_paths"],
-            payload_refs=facade.retain_payloads(root, view, self.home.ci.workspace),
+            payload_refs=facade.retain_candidate_payloads(self.home.ci, root, view),
         )
         obligations = self._obligations(state)
         baseline = {

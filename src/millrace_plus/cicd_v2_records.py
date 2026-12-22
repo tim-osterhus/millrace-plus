@@ -381,8 +381,8 @@ _HOLD = {
     "authority_ref": None,
     "wait_policy_ref": None,
 }
-# Git, owner-marker and credential components are structurally forbidden: never
-# repairable, exceptable or source-tree content. Mirrors the v1 credential subset.
+# Git, owner-marker and credential components are structurally forbidden for
+# changes. Mirrors the v1 credential subset.
 _STRUCTURAL_NAMES = frozenset({".git", OWNER_MARKER, ".netrc", ".npmrc", ".pypirc"})
 _CREDENTIAL_PATTERNS = (
     re.compile(r"\.env(?:\..*)?\Z"),
@@ -672,7 +672,8 @@ def _sorted_unique(paths: list[str], code: str) -> None:
 def structural_forbidden(path: str) -> bool:
     """True for Git, owner-marker or credential components of a contained path.
 
-    These are never repairable, exceptable, protected-away or tree content.
+    These are never repairable or exceptable. Factory can observe explicitly
+    selected regular files only while they still equal their public Git baseline.
     """
     for part in PurePosixPath(path).parts:
         if part in _STRUCTURAL_NAMES or any(
@@ -867,16 +868,32 @@ def _known(
     return ids
 
 
-def _source_policy(value: object, known: Collection[str]) -> None:
+def _source_policy(value: object, known: Collection[str]) -> list[str]:
     code = "invalid_source_policy"
-    obj = _fields(
-        value, ("mode", "known_binding_refs", "trusted_preparer_command_id"), code
-    )
+    names = ("mode", "known_binding_refs", "trusted_preparer_command_id")
+    if isinstance(value, dict) and "immutable_public_files" in value:
+        names += ("immutable_public_files",)
+    obj = _fields(value, names, code)
     _enum(obj["mode"], SOURCE_MODES, code)
     _refs(obj["known_binding_refs"], code)
     preparer = obj["trusted_preparer_command_id"]
     if preparer is not None and _text(preparer, code) not in known:
         raise CicdV2Error("unknown_command_id")
+    if "immutable_public_files" not in obj:
+        return []
+    if obj["mode"] != "factory":
+        raise CicdV2Error(code)
+    selection = _fields(obj["immutable_public_files"], ("anchor_head", "entries"), code)
+    _revision(selection["anchor_head"], code)
+    paths = []
+    for item in _list(selection["entries"], code, nonempty=True):
+        entry = _fields(item, ("source_path", "sha256"), code)
+        path = _relative(entry["source_path"], code)
+        if _structural_component(path) or not structural_forbidden(path):
+            raise CicdV2Error(code)
+        _sha(entry["sha256"], code)
+        paths.append(path)
+    return _paths(paths, code)
 
 
 def _deadline(value: object) -> dict[str, object]:
@@ -1110,7 +1127,7 @@ def validate_config(
     policy_ref = _ref(obj["path_policy_ref"], code)
     _ref(obj["local_authority_ref"], code)
     commands = _commands(obj["commands"], policy_ref, policy)
-    _source_policy(obj["source_policy"], commands)
+    immutable_public = _source_policy(obj["source_policy"], commands)
     _node_deadlines(obj["node_deadlines"])
     repair = _paths(obj["repair_paths"], "invalid_repair_paths", nonempty=True)
     if any(structural_forbidden(path) for path in repair):
@@ -1139,7 +1156,7 @@ def validate_config(
         raise CicdV2Error("unsupported_until_ci_d2")
     if policy is not None:
         with _shared():
-            require_source(policy, [*repair, *protected, *excepted])
+            require_source(policy, [*repair, *protected, *excepted, *immutable_public])
     return obj
 
 
@@ -2401,6 +2418,8 @@ def validate_delta(value: object) -> dict[str, object]:
     for item in _list(obj["changes"], code):
         change = _fields(item, ("path", "before", "after"), code)
         path = _relative(change["path"], code)
+        if structural_forbidden(path):
+            raise CicdV2Error("structural_delta_path_forbidden")
         sides = [change["before"], change["after"]]
         if all(side is None for side in sides) or sides[0] == sides[1]:
             raise CicdV2Error(code)

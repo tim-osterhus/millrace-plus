@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
@@ -54,7 +55,13 @@ def task(root: Path, source_id: str, *, lad_route=False):
 
 
 def provision(
-    public, *, products=False, engineering=False, lad_hold=False, extra_files=None
+    public,
+    *,
+    products=False,
+    engineering=False,
+    lad_hold=False,
+    extra_files=None,
+    immutable_public_paths=(),
 ):
     # Keep the existing outer public cleanup, and require its recorded actual
     # shutdown event/thread facts for this composed fixture's qualification.
@@ -79,6 +86,8 @@ def provision(
         for name, raw in sorted(extra_files.items()):
             (val / name).parent.mkdir(parents=True, exist_ok=True)
             (val / name).write_bytes(raw)
+            if name in immutable_public_paths:
+                (val / name).chmod(0o644)
             git(val, "add", "--", name)
         git(
             val, "-c", "user.name=Fixture", "-c",
@@ -210,6 +219,17 @@ def provision(
             target_root=str(val), repository="example/calc", local_authority_ref=None
         )
         value["source_policy"]["mode"] = "factory"
+        if immutable_public_paths:
+            value["source_policy"]["immutable_public_files"] = {
+                "anchor_head": head,
+                "entries": [
+                    {
+                        "source_path": path,
+                        "sha256": hashlib.sha256((val / path).read_bytes()).hexdigest(),
+                    }
+                    for path in sorted(immutable_public_paths)
+                ],
+            }
         value["repair_paths"] = ["src", "answer.py"]
         value["protected_change_classes"] = []
         value["repair_policy"]["allowed_change_classes"] = [

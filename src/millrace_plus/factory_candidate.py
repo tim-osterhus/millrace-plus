@@ -44,7 +44,7 @@ def capture_tree(home, target: Path) -> dict:
         repository=home.config["repository"],
         anchor_head=git_head(target),
         policy_ref=home.ci.config["path_policy_ref"],
-        payload_refs=candidates.retain_payloads(target, observed, home.ci.workspace),
+        payload_refs=candidates.retain_candidate_payloads(home.ci, target, observed),
     )
 
 
@@ -181,8 +181,8 @@ def bootstrap_anchor(home, baseline: dict) -> dict:
         policy_ref=tree["path_policy_ref"],
         environment_ref=home.ci.retain({"environment": before_view["environment"]}),
         foreign_dirty=[],
-        payload_refs=candidates.retain_payloads(
-            home.ci.target, before_view, home.ci.workspace
+        payload_refs=candidates.retain_candidate_payloads(
+            home.ci, home.ci.target, before_view
         ),
     )
     candidate = {
