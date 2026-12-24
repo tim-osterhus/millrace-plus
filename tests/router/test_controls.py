@@ -949,10 +949,14 @@ def test_facade_signatures_match_core_controls_without_resolver() -> None:
         "reconcile_invocation",
         "exclusive_run_snapshot",
     }
+    previous = "expected_previous_request_id"
     for name in core.__all__:
         theirs = inspect.signature(getattr(core, name)).parameters
         ours = inspect.signature(getattr(facade, name)).parameters
         extra = ["catalog_home"] if name in guarded else []
+        if name == "accept_revision" and previous not in theirs:
+            assert ours[previous].default is None  # Core older than 0.23.3
+            ours = {key: value for key, value in ours.items() if key != previous}
         assert list(ours) == [p for p in theirs if p != "adapter_resolver"] + extra, (
             name
         )
@@ -970,6 +974,46 @@ def test_facade_signatures_match_core_controls_without_resolver() -> None:
                 and type(theirs[key].default) is not object
             ):
                 assert parameter.default == theirs[key].default, (name, key)
+
+
+@pytest.mark.parametrize("supported", [True, False], ids=["core-0.23.3", "older"])
+def test_acceptance_predecessor_is_forwarded_or_refused(monkeypatch, supported) -> None:
+    import millrace_plus.router.control as facade
+    from millrace_plus.router import CoreContractError
+
+    calls: list[dict[str, object]] = []
+
+    def older(instance_id, run_id, *, candidate_id, state_home, request_id,
+              expected_state_version, adapter_resolver=None):
+        calls.append({})
+        return {}
+
+    def current(instance_id, run_id, *, candidate_id, state_home, request_id,
+                expected_state_version, expected_previous_request_id=None,
+                adapter_resolver=None):
+        calls.append({"previous": expected_previous_request_id})
+        return {}
+
+    monkeypatch.setattr(facade, "_guard", lambda *args: None)
+    monkeypatch.setattr(
+        facade._core, "accept_revision", current if supported else older
+    )
+
+    def accept(**extra):
+        return facade.accept_revision(
+            "a" * 32, "b" * 32, candidate_id="c" * 64, state_home=Path("unused"),
+            request_id="d" * 32, expected_state_version=2, **extra,
+        )
+
+    accept()
+    assert calls == [{"previous": None} if supported else {}]
+    if supported:
+        accept(expected_previous_request_id="e" * 32)
+        assert calls[1:] == [{"previous": "e" * 32}]
+    else:
+        with pytest.raises(CoreContractError, match="core_contract_missing"):
+            accept(expected_previous_request_id="e" * 32)
+        assert len(calls) == 1
 
 
 @pytest.mark.parametrize("failure", [None, "catalog", "caller"])

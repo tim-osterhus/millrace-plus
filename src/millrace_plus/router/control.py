@@ -12,11 +12,14 @@ exposes `INSPECTION_CONTRACT` `millrace-router-inspection/v1`. Otherwise they
 raise `CoreContractError` before any read: `core_contract_missing` for an absent
 marker or operation, `core_contract_mismatch` for a different marker. Every
 other operation here keeps working with an older Core. Their results are
-Core's, returned unchanged.
+Core's, returned unchanged. `accept_revision` raises the same
+`core_contract_missing` when a caller asks for `expected_previous_request_id`
+and Core predates it.
 """
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -400,9 +403,21 @@ def accept_revision(
     state_home: Path,
     request_id: str,
     expected_state_version: int,
+    expected_previous_request_id: str | None = None,
     catalog_home: Path | None = None,
 ) -> dict[str, object]:
     _guard("accept_revision", instance_id, state_home, run_id, catalog_home)
+    guard: dict[str, str] = {}
+    if expected_previous_request_id is not None:
+        # Core 0.23.3 added this precondition. Never accept without a requested check.
+        if "expected_previous_request_id" not in (
+            inspect.signature(_core.accept_revision).parameters
+        ):
+            raise CoreContractError(
+                "core_contract_missing",
+                "expected_previous_request_id requires millrace-ai>=0.23.3.",
+            )
+        guard["expected_previous_request_id"] = expected_previous_request_id
     return _core.accept_revision(
         instance_id,
         run_id,
@@ -411,6 +426,7 @@ def accept_revision(
         request_id=request_id,
         expected_state_version=expected_state_version,
         adapter_resolver=resolve_adapter,
+        **guard,
     )
 
 

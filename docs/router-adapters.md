@@ -119,7 +119,10 @@ with the Plus resolver injected explicitly: `create_instance`,
 `reconcile_invocation`, `release_project_hold` and `execute_request`. Each has
 the Core signature without `adapter_resolver`; sixteen guarded functions
 add trailing keyword-only `catalog_home: Path | None = None` for client ownership
-checks (see [Catalog](catalog.md)). A caller cannot substitute another resolver. Core keeps every lock, expected version, request ID, receipt
+checks (see [Catalog](catalog.md)). `accept_revision` forwards the optional
+`expected_previous_request_id` precondition of `millrace-ai>=0.23.3`. With an
+older Core that argument raises `CoreContractError` `core_contract_missing`, and
+omitting it keeps the earlier behavior. A caller cannot substitute another resolver. Core keeps every lock, expected version, request ID, receipt
 and writer hold.
 
 ```python
