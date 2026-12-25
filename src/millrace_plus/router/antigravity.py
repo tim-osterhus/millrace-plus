@@ -35,7 +35,10 @@ ADAPTER_CONTRACT = "millrace-antigravity-print/v1"
 PROFILE_FORMAT = "millrace-antigravity-print-profile/v1"
 RESULT_FORMAT = "millrace-antigravity-print-result/v1"
 AGY_VERSION = "1.6.2"
-ACCEPTED_VERSIONS = {digest(f"{AGY_VERSION}{end}".encode()) for end in ("", "\n")}
+# The digest and size of each accepted `--version` output.
+ACCEPTED_VERSIONS = {
+    digest(raw): len(raw) for raw in (AGY_VERSION.encode(), f"{AGY_VERSION}\n".encode())
+}
 MODEL = "gemini-4-neon-high"
 PERMISSION_MODE = "always-proceed"
 INPUT_NAME = "antigravity-input.jsonl"
@@ -556,7 +559,8 @@ class AntigravityPrintAdapter:
                     or e["failure_code"] is not None
                     or completion.diagnostic
                     or completion.stderr
-                    or not process["stdout_bytes"]
+                    # The stream holds the JSON-encoded response inside its events.
+                    or process["stdout_bytes"] <= len(completion.stdout)
                     or final["model"] != MODEL
                     or final["permission_mode"] != PERMISSION_MODE
                     or final["status"] != "SUCCESS"
@@ -633,7 +637,10 @@ def _validate_facts(
     limits = (PROBE_LIMIT, PROBE_LIMIT) if probe else (STDOUT_LIMIT, STDERR_LIMIT)
     over = [size > limit for size, limit in zip(sizes, limits, strict=True)]
     delivered = process["stdin_delivered"]
-    if exit_code is not None and type(exit_code) is not int:
+    # A negative code names a signal. A normal exit status is one byte.
+    if exit_code is not None and (type(exit_code) is not int or exit_code > 255):
+        raise RouterError("completion_integrity")
+    if ACCEPTED_VERSIONS.get(process["stdout_sha256"], sizes[0]) != sizes[0]:
         raise RouterError("completion_integrity")
     if process["process_pid"] is None:
         # Nothing was spawned. Only the probe has no input left to deliver.
@@ -654,8 +661,12 @@ def _validate_facts(
             and not (stop == "stderr_overflow" and not over[1])
             and not (stop == "stdin_failed" and delivered)
             and not (probe and not delivered)
-            # An unannounced child exists only when its setup failed.
-            and (probe or completion.pid is not None or stop == "io_failed")
+            # An unannounced child exists only when its setup failed, before input.
+            and (
+                probe
+                or completion.pid is not None
+                or (stop == "io_failed" and not delivered)
+            )
         )
         if stop is None:
             # The root exited by itself, within its limits and with its input

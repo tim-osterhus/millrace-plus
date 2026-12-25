@@ -333,12 +333,13 @@ def test_directory_replaced_during_the_probe_stops_the_turn(dispatch, replaced):
     assert (completion.pid, completion.writer_state) == (None, "stopped")
     assert (completion.transport, completion.exit_code) == ("execution_failure", 0)
     evidence = dict(completion.evidence)
-    process = {**evidence["process"], "stdout_sha256": agy.digest(b"1.6.1\n")}
-    with pytest.raises(RouterError, match="completion_integrity"):
-        dispatch.adapter.validate_completion(
-            dispatch.plan,
-            replace(completion, evidence={**evidence, "process": process}),
-        )
+    for changed in ({"stdout_sha256": agy.digest(b"1.6.1\n")}, {"stdout_bytes": 1}):
+        process = {**evidence["process"], **changed}
+        with pytest.raises(RouterError, match="completion_integrity"):
+            dispatch.adapter.validate_completion(
+                dispatch.plan,
+                replace(completion, evidence={**evidence, "process": process}),
+            )
 
 
 @pytest.mark.parametrize("stage", ["probe", "main"])
@@ -387,6 +388,31 @@ def test_undelivered_input_validates(dispatch):
     dispatch.adapter.validate_completion(
         dispatch.plan, completed(dispatch.plan, result, pids)
     )
+
+
+def test_failed_setup_of_an_unannounced_child_validates(dispatch, monkeypatch):
+    from millrace.router import process as owned
+
+    selector, created = owned.selectors.DefaultSelector, []
+
+    def second_fails():
+        created.append(None)
+        if len(created) == 2:
+            raise OSError("no selector")
+        return selector()
+
+    monkeypatch.setattr(owned.selectors, "DefaultSelector", second_fails)
+    completion, _ = dispatch.run(dispatch.workspace, {})
+    assert completion.diagnostic == "antigravity_io_failed"
+    evidence = dict(completion.evidence)
+    process = evidence["process"]
+    assert completion.pid is None and process["process_pid"] is not None
+    assert process["stdin_delivered"] is False
+    delivered = {**evidence, "process": {**process, "stdin_delivered": True}}
+    with pytest.raises(RouterError, match="completion_integrity"):
+        dispatch.adapter.validate_completion(
+            dispatch.plan, replace(completion, evidence=delivered)
+        )
 
 
 @pytest.mark.parametrize("stage", ["probe", "main"])
@@ -497,6 +523,18 @@ def test_completion_refuses_failures_dispatch_cannot_produce(dispatch):
         failed("protocol_failure", "antigravity_unsupported_platform"),
         failed("protocol_failure", "antigravity_missing_result", exit_code=3),
         # Facts that one owned process cannot report together.
+        replace(
+            good,
+            evidence={
+                **evidence,
+                "process": {
+                    **process,
+                    "stdout_bytes": len(good.stdout),
+                    "stdout_sha256": agy.digest(b"x"),
+                },
+            },
+        ),
+        failed("execution_failure", "antigravity_nonzero_exit", exit_code=256),
         failed("execution_failure", "antigravity_nonzero_exit", exit_code=None),
         failed("execution_failure", "antigravity_spawn_failed", **spawn),
         failed(
