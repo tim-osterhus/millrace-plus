@@ -58,6 +58,32 @@ ROUTE_OVERRIDES = {
     "GOOGLE_CLOUD_QUOTA_PROJECT",
     "GOOGLE_GENAI_USE_VERTEXAI",
 }
+# The unrestricted turn sees only these names. Other allowlisted names, such as
+# another adapter's provider key, stay out of the probe and the main process.
+ENVIRONMENT = frozenset(
+    {
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LOGNAME",
+        "MILLRACE_SEAM_INPUT",
+        "PATH",
+        "SHELL",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "TERM",
+        "TMPDIR",
+        "TZ",
+        "USER",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
+    }
+)
 ARGS = (
     "--model",
     MODEL,
@@ -78,6 +104,27 @@ STOP_CAUSES = {
     "stderr_overflow": ("protocol_failure", "antigravity_stderr_limit"),
     "stdin_failed": ("execution_failure", "antigravity_stdin_failed"),
     "io_failed": ("execution_failure", "antigravity_io_failed"),
+}
+# Failures of a cleanly closed main process, found while reading its stream.
+STREAM_FAILURES = {
+    "antigravity_invalid_response",
+    "antigravity_invalid_stream",
+    "antigravity_missing_result",
+    "antigravity_model_mismatch",
+    "antigravity_native_result_failed",
+    "antigravity_permission_mismatch",
+}
+# Refusals before any process starts.
+PREFLIGHT_FAILURES = {
+    "antigravity_core_absent",
+    "antigravity_core_contract_mismatch",
+    "antigravity_core_contract_missing",
+    "antigravity_core_process_mismatch",
+    "antigravity_core_process_missing",
+    "antigravity_core_process_version",
+    "antigravity_invalid_cwd",
+    "antigravity_route_override",
+    "antigravity_unsupported_platform",
 }
 PROCESS_FIELDS = {
     "process_pid",
@@ -103,7 +150,7 @@ EVIDENCE_FIELDS = {
 }
 LAUNCH_FIELDS = {
     "expected_version",
-    "cwd",
+    "workspace",
     "profile_path",
     "profile_sha256",
     "prompt_source",
@@ -171,7 +218,7 @@ def _launch(plan: LaunchPlan) -> tuple[dict[str, object], bytes]:
     details = fields(plan.details, LAUNCH_FIELDS)
     if (
         details["expected_version"] != AGY_VERSION
-        or not Path(text(details["cwd"])).is_absolute()
+        or not Path(text(details["workspace"])).is_absolute()
         or not plan.argv
         or plan.argv[1:] != ARGS
         or plan.settings != _settings()
@@ -272,20 +319,21 @@ def _process_facts(result: ProcessResult) -> dict[str, object]:
     }
 
 
-def _process_status(result: ProcessResult) -> tuple[str, str | None, str]:
-    unsettled = result.stop_cause is not None or (
-        not result.cleanup_confirmed or result.cleanup_forced
+def _process_status(
+    facts: Mapping[str, object], exit_code: int | None
+) -> tuple[str, str | None, str]:
+    """Derive (transport, failure, writer); dispatch and validation share this."""
+    stop = facts["stop_cause"]
+    unsettled = stop is not None or (
+        not facts["cleanup_confirmed"] or facts["cleanup_forced"]
     )
-    writer = "may_live" if result.pid is not None and unsettled else "stopped"
-    if result.stop_cause is not None:
-        transport, code = STOP_CAUSES.get(
-            result.stop_cause,
-            STOP_CAUSES["io_failed"],
-        )
+    writer = "may_live" if facts["process_pid"] is not None and unsettled else "stopped"
+    if stop is not None:
+        transport, code = STOP_CAUSES.get(str(stop), STOP_CAUSES["io_failed"])
         return transport, code, writer
     if unsettled:
         return "execution_failure", "antigravity_cleanup_unconfirmed", writer
-    if result.exit_code != 0:
+    if exit_code != 0:
         return "execution_failure", "antigravity_nonzero_exit", writer
     return "completed", None, writer
 
@@ -332,7 +380,7 @@ class AntigravityPrintAdapter:
             _settings(),
             {
                 "expected_version": AGY_VERSION,
-                "cwd": str(request.project_root),
+                "workspace": str(request.project_root),
                 "profile_path": profile_path,
                 "profile_sha256": digest(profile),
                 "prompt_source": prompt_path,
@@ -352,8 +400,6 @@ class AntigravityPrintAdapter:
         on_started: Callable[[int], None],
     ) -> AdapterResult:
         details, stdin = _launch(plan)
-        if str(cwd) != details["cwd"]:
-            raise RouterError("invalid_launch_plan")
         evidence: dict[str, object] = {
             "format": RESULT_FORMAT,
             "invocation_id": plan.invocation_id,
@@ -387,6 +433,9 @@ class AntigravityPrintAdapter:
 
         if sys.platform != "linux":
             return result("execution_failure", "antigravity_unsupported_platform")
+        # Core resolves the node's `cwd` beneath the captured plane workspace.
+        if not cwd.is_relative_to(text(details["workspace"])):
+            return result("execution_failure", "antigravity_invalid_cwd")
         try:
             _check_environment(env)
             require_owned_process()
@@ -396,6 +445,7 @@ class AntigravityPrintAdapter:
             )
             return result("execution_failure", code)
 
+        native_env = {key: value for key, value in env.items() if key in ENVIRONMENT}
         from .process import ProcessRequest, run_owned_process
 
         def run(is_probe: bool) -> ProcessResult:
@@ -404,7 +454,7 @@ class AntigravityPrintAdapter:
                 ProcessRequest(
                     (plan.argv[0], "--version") if is_probe else plan.argv,
                     cwd,
-                    env,
+                    native_env,
                     None if is_probe else stdin,
                     min(deadline, time.time() + 5) if is_probe else deadline,
                     stdin_limit=INPUT_LIMIT,
@@ -422,8 +472,9 @@ class AntigravityPrintAdapter:
             on_started(pid)
 
         probe = run(is_probe=True)
-        evidence.update(probe_pid=probe.pid, process=_process_facts(probe))
-        transport, code, writer = _process_status(probe)
+        facts = _process_facts(probe)
+        evidence.update(probe_pid=probe.pid, process=facts)
+        transport, code, writer = _process_status(facts, probe.exit_code)
         if code is not None:
             return result(transport, code, writer, returncode=probe.exit_code)
         expected = AGY_VERSION.encode()
@@ -434,8 +485,8 @@ class AntigravityPrintAdapter:
 
         evidence["observed_version"] = AGY_VERSION
         process = run(is_probe=False)
-        evidence["process"] = _process_facts(process)
-        transport, code, writer = _process_status(process)
+        evidence["process"] = facts = _process_facts(process)
+        transport, code, writer = _process_status(facts, process.exit_code)
         if code is not None:
             return result(transport, code, writer, returncode=process.exit_code)
         if not process.stdin_delivered or process.stdout_truncated:
@@ -553,14 +604,44 @@ def _validate_process(
         stop = p["stop_cause"]
         if stop is not None and stop not in STOP_CAUSES:
             raise RouterError("completion_integrity")
-        unsettled = (
-            stop is not None or not p["cleanup_confirmed"] or p["cleanup_forced"]
-        )
-        expected_writer = (
-            "may_live" if process_pid is not None and unsettled else "stopped"
+    _validate_status(evidence, p, completion)
+    return p
+
+
+def _validate_status(
+    evidence: Mapping[str, object],
+    process: Mapping[str, object],
+    completion: CompletionFacts,
+) -> None:
+    """Accept only a transport, failure and writer that dispatch can produce."""
+    actual = (completion.transport, evidence["failure_code"], completion.writer_state)
+    if not process:
+        valid = (
+            evidence["observed_version"] is None
+            and evidence["probe_pid"] is None
+            and completion.exit_code is None
+            and evidence["failure_code"] in PREFLIGHT_FAILURES
+            and actual[::2] == ("execution_failure", "stopped")
         )
     else:
-        expected_writer = "stopped"
-    if completion.writer_state != expected_writer:
+        expected = _process_status(process, completion.exit_code)
+        if expected[1] is not None:
+            valid = actual == expected
+        elif process["process_pid"] is None:
+            valid = False
+        elif evidence["observed_version"] is None:
+            code = "antigravity_version_mismatch"
+            valid = actual == ("execution_failure", code, "stopped")
+        elif completion.transport == "completed":
+            valid = actual == expected
+        else:
+            valid = (
+                evidence["failure_code"] in STREAM_FAILURES
+                and actual[::2] == ("protocol_failure", "stopped")
+                and (
+                    bool(process["stdin_delivered"])
+                    or evidence["failure_code"] == "antigravity_invalid_stream"
+                )
+            )
+    if not valid:
         raise RouterError("completion_integrity")
-    return p

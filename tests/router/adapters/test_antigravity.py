@@ -6,6 +6,7 @@ import json
 import sys
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from millrace.router.execution import (
@@ -222,3 +223,132 @@ def test_owned_process_version_gate_and_terminal_exit(
         assert result.diagnostic == expected
         assert result.stdout == b""
     assert stdin_capture.exists() == (version == "1.6.2")
+
+
+def completed(plan, result, pids):
+    return CompletionFacts(
+        plan.invocation_id,
+        pids[0] if pids else None,
+        result.stdout,
+        result.stderr,
+        result.classification,
+        result.writer_state,
+        result.diagnostic,
+        result.exit_code,
+        result.adapter_evidence,
+        "adapter",
+    )
+
+
+@pytest.fixture
+def dispatch(tmp_path, monkeypatch):
+    """Run a fake agy that records its cwd and environment for both processes."""
+    monkeypatch.setattr(agy, "sys", SimpleNamespace(platform="linux"))
+    executable = tmp_path / "fake-agy"
+    seen = tmp_path / "seen.jsonl"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"with open({str(seen)!r}, 'a') as log:\n"
+        "    log.write(json.dumps([os.getcwd(), dict(os.environ)]) + '\\n')\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('1.6.2')\n"
+        "    raise SystemExit(0)\n"
+        "sys.stdin.buffer.read()\n"
+        f"sys.stdout.buffer.write({wire(INIT, STEP, RESULT)!r})\n"
+    )
+    executable.chmod(0o700)
+    workspace = tmp_path / "workspace"
+    (workspace / "src").mkdir(parents=True)
+    adapter = agy.AntigravityPrintAdapter()
+    plan = adapter.plan(request(workspace, str(executable)))
+
+    def run(cwd, env):
+        pids = []
+        result = adapter.invoke(
+            plan,
+            cwd=cwd,
+            env=env,
+            deadline=time.time() + 10,
+            poll=lambda: False,
+            on_started=pids.append,
+        )
+        completion = completed(plan, result, pids)
+        adapter.validate_completion(plan, completion)
+        records = seen.read_text().splitlines() if seen.exists() else []
+        return completion, [json.loads(line) for line in records]
+
+    return SimpleNamespace(run=run, adapter=adapter, plan=plan, workspace=workspace)
+
+
+def test_node_cwd_beneath_the_workspace_is_honored(dispatch):
+    completion, seen = dispatch.run(dispatch.workspace / "src", {})
+    assert completion.transport == "completed"
+    assert [cwd for cwd, _ in seen] == [str(dispatch.workspace / "src")] * 2
+
+
+def test_cwd_outside_the_workspace_stops_before_any_process(dispatch):
+    completion, seen = dispatch.run(dispatch.workspace.parent, {})
+    assert completion.diagnostic == "antigravity_invalid_cwd"
+    assert (completion.pid, completion.writer_state, seen) == (None, "stopped", [])
+
+
+def test_unrelated_credentials_reach_neither_process(dispatch):
+    kept = {"HOME": "/home/operator", "PATH": "/usr/bin", "MILLRACE_SEAM_INPUT": "/s"}
+    _, seen = dispatch.run(
+        dispatch.workspace,
+        {**kept, "OPENAI_API_KEY": "inert", "ANTHROPIC_API_KEY": "inert"},
+    )
+    assert len(seen) == 2
+    for _, environment in seen:
+        assert kept.items() <= environment.items()
+        assert not {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"} & environment.keys()
+
+
+def test_completion_refuses_failures_dispatch_cannot_produce(dispatch):
+    good, _ = dispatch.run(dispatch.workspace, {})
+    evidence = dict(good.evidence)
+    process = dict(evidence["process"])
+
+    def failed(transport, code, *, writer="stopped", exit_code=0, **changes):
+        return replace(
+            good,
+            stdout=b"",
+            stderr=f"[antigravity] {code}".encode(),
+            transport=transport,
+            writer_state=writer,
+            diagnostic=code,
+            exit_code=exit_code,
+            evidence={
+                **evidence,
+                "final": None,
+                "failure_code": code,
+                "process": {**process, **changes},
+            },
+        )
+
+    check = dispatch.adapter.validate_completion
+    timeout = {"stop_cause": "timeout"}
+    for possible in (
+        failed("timeout", "antigravity_timeout", writer="may_live", **timeout),
+        failed("execution_failure", "antigravity_nonzero_exit", exit_code=3),
+        failed("protocol_failure", "antigravity_missing_result"),
+    ):
+        check(dispatch.plan, possible)
+    for contradictory in (
+        failed("timeout", "antigravity_timeout"),
+        failed(
+            "protocol_failure",
+            "antigravity_invalid_stream",
+            writer="may_live",
+            **timeout,
+        ),
+        failed("timeout", "antigravity_timeout", **timeout),
+        failed("protocol_failure", "antigravity_nonzero_exit", exit_code=3),
+        failed("execution_failure", "antigravity_nonzero_exit"),
+        failed("execution_failure", "antigravity_version_mismatch"),
+        failed("protocol_failure", "antigravity_unsupported_platform"),
+        failed("protocol_failure", "antigravity_missing_result", exit_code=3),
+    ):
+        with pytest.raises(RouterError, match="completion_integrity"):
+            check(dispatch.plan, contradictory)

@@ -26,10 +26,18 @@ The captured `profiles/agy.json` selects the exact model.
 
 Set the node's `invoke.binding` to the binding name and its `invoke.config`
 to `{"prompt":"prompts/review.md"}`. Use `result: "json-v1"` and declare the
-valid outcomes. The captured profile is the only model setting. Declare the
-environment names the native login and task need, typically `HOME` and
-`PATH`. Use a known executable or host locator when selecting an installation.
-The adapter refuses explicit API key, ADC and known route override variables.
+valid outcomes. The captured profile is the only model setting. The turn runs
+in the node's `cwd`, which must stay beneath the plane workspace. Use a known
+executable or host locator when selecting an installation.
+
+Declare the environment names the native login needs, typically `HOME`. Both
+native processes receive only the declared names in this list, plus Core's
+`PATH` and `MILLRACE_SEAM_INPUT`: `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`,
+`TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+`DBUS_SESSION_BUS_ADDRESS` and the `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME`, `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` directories. Other
+declared names, including another adapter's provider key, are withheld. The
+adapter refuses explicit Google API key, ADC and known route override variables.
 
 Plus first checks `agy --version` against 1.6.2. Then it passes one wrapped
 user message as newline-delimited JSON on stdin and closes the pipe. The
