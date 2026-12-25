@@ -245,13 +245,17 @@ def dispatch(tmp_path, monkeypatch):
     """Run a fake agy that records its cwd and environment for both processes."""
     monkeypatch.setattr(agy, "sys", SimpleNamespace(platform="linux"))
     executable = tmp_path / "fake-agy"
-    seen = tmp_path / "seen.jsonl"
+    seen, script = tmp_path / "seen.jsonl", tmp_path / "script.py"
+    script.write_text("")
     executable.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, sys\n"
+        "import json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "probe = sys.argv[1:] == ['--version']\n"
         f"with open({str(seen)!r}, 'a') as log:\n"
         "    log.write(json.dumps([os.getcwd(), dict(os.environ)]) + '\\n')\n"
-        "if sys.argv[1:] == ['--version']:\n"
+        f"exec(Path({str(script)!r}).read_text())\n"
+        "if probe:\n"
         "    print('1.6.2')\n"
         "    raise SystemExit(0)\n"
         "sys.stdin.buffer.read()\n"
@@ -263,14 +267,14 @@ def dispatch(tmp_path, monkeypatch):
     adapter = agy.AntigravityPrintAdapter()
     plan = adapter.plan(request(workspace, str(executable)))
 
-    def run(cwd, env):
+    def run(cwd, env, *, deadline=10, poll=lambda: False):
         pids = []
         result = adapter.invoke(
             plan,
             cwd=cwd,
             env=env,
-            deadline=time.time() + 10,
-            poll=lambda: False,
+            deadline=time.time() + deadline,
+            poll=poll,
             on_started=pids.append,
         )
         completion = completed(plan, result, pids)
@@ -278,7 +282,14 @@ def dispatch(tmp_path, monkeypatch):
         records = seen.read_text().splitlines() if seen.exists() else []
         return completion, [json.loads(line) for line in records]
 
-    return SimpleNamespace(run=run, adapter=adapter, plan=plan, workspace=workspace)
+    return SimpleNamespace(
+        run=run,
+        adapter=adapter,
+        plan=plan,
+        workspace=workspace,
+        executable=executable,
+        script=script,
+    )
 
 
 def test_node_cwd_beneath_the_workspace_is_honored(dispatch):
@@ -291,6 +302,128 @@ def test_cwd_outside_the_workspace_stops_before_any_process(dispatch):
     completion, seen = dispatch.run(dispatch.workspace.parent, {})
     assert completion.diagnostic == "antigravity_invalid_cwd"
     assert (completion.pid, completion.writer_state, seen) == (None, "stopped", [])
+
+
+@pytest.mark.parametrize("escape", ["parent", "symlink"])
+def test_lexically_contained_cwd_must_be_physically_contained(dispatch, escape):
+    other = dispatch.workspace.parent / "other"
+    other.mkdir()
+    link = dispatch.workspace / "link"
+    link.symlink_to(other)
+    cwd = {"parent": dispatch.workspace / "../other", "symlink": link}[escape]
+    completion, seen = dispatch.run(cwd, {})
+    assert completion.diagnostic == "antigravity_invalid_cwd"
+    assert (completion.pid, completion.writer_state, seen) == (None, "stopped", [])
+
+
+@pytest.mark.parametrize("replaced", ["cwd", "workspace"])
+def test_directory_replaced_during_the_probe_stops_the_turn(dispatch, replaced):
+    workspace = dispatch.workspace
+    moved = {"cwd": workspace / "src", "workspace": workspace}[replaced]
+    other = workspace.parent / "other"
+    (other / "src").mkdir(parents=True)
+    dispatch.script.write_text(
+        f"moved = {str(moved)!r}\n"
+        "os.rename(moved, moved + '-old')\n"
+        f"os.symlink({str(other)!r}, moved)\n"
+    )
+    completion, seen = dispatch.run(workspace / "src", {})
+    assert len(seen) == 1  # only the probe ran
+    assert completion.diagnostic == "antigravity_invalid_cwd"
+    assert (completion.pid, completion.writer_state) == (None, "stopped")
+    assert (completion.transport, completion.exit_code) == ("execution_failure", 0)
+    evidence = dict(completion.evidence)
+    process = {**evidence["process"], "stdout_sha256": agy.digest(b"1.6.1\n")}
+    with pytest.raises(RouterError, match="completion_integrity"):
+        dispatch.adapter.validate_completion(
+            dispatch.plan,
+            replace(completion, evidence={**evidence, "process": process}),
+        )
+
+
+@pytest.mark.parametrize("stage", ["probe", "main"])
+@pytest.mark.parametrize(
+    "script,code",
+    [
+        ("sys.exit(3)", "nonzero_exit"),
+        ("os.kill(os.getpid(), 9)", "nonzero_exit"),
+        ("time.sleep(30)", "timeout"),
+        ("sys.stdout.write('x' * 9000)", "stdout_limit"),
+        ("sys.stderr.write('x' * 9000)", "stderr_limit"),
+        ("os.fork() or time.sleep(30); sys.exit(3)", "cleanup_unconfirmed"),
+    ],
+)
+def test_real_process_failures_validate(dispatch, monkeypatch, stage, script, code):
+    """Every fact set that a real process produces must stay acceptable."""
+    for limit in ("STDOUT_LIMIT", "STDERR_LIMIT"):
+        monkeypatch.setattr(agy, limit, 4096)
+    dispatch.script.write_text(f"if probe is {stage == 'probe'}:\n    {script}\n")
+    completion, _ = dispatch.run(
+        dispatch.workspace, {}, deadline=1.5 if code == "timeout" else 10
+    )
+    assert completion.diagnostic == "antigravity_" + code
+    assert (completion.pid is None) is (stage == "probe")
+
+
+def test_undelivered_input_validates(dispatch):
+    pids = []
+    dispatch.script.write_text("if not probe:\n    sys.exit(0)\n")
+    large = json.dumps({"event": "user", "message": {"content": "x" * 1_000_000}})
+    stdin = large.encode() + b"\n"
+    dispatch.plan = replace(
+        dispatch.plan,
+        generated_controls={agy.INPUT_NAME: stdin},
+        details={**dispatch.plan.details, "stdin_sha256": agy.digest(stdin)},
+    )
+    result = dispatch.adapter.invoke(
+        dispatch.plan,
+        cwd=dispatch.workspace,
+        env={},
+        deadline=time.time() + 10,
+        poll=lambda: False,
+        on_started=pids.append,
+    )
+    assert result.diagnostic == "antigravity_stdin_failed"
+    dispatch.adapter.validate_completion(
+        dispatch.plan, completed(dispatch.plan, result, pids)
+    )
+
+
+@pytest.mark.parametrize("stage", ["probe", "main"])
+def test_stops_before_a_child_validate(dispatch, monkeypatch, stage):
+    if stage == "probe":
+        cancelled, _ = dispatch.run(dispatch.workspace, {}, poll=lambda: True)
+        dispatch.executable.unlink()
+        missing, _ = dispatch.run(dispatch.workspace, {})
+    else:
+        within, checks = agy._within, []
+
+        def after_probe(*args):
+            checks.append(None)
+            return within(*args)
+
+        monkeypatch.setattr(agy, "_within", after_probe)
+        cancelled, _ = dispatch.run(
+            dispatch.workspace, {}, poll=lambda: len(checks) == 2
+        )
+        checks.clear()
+
+        def removed(*args):
+            checks.append(None)
+            if len(checks) == 2:
+                dispatch.executable.unlink()
+            return within(*args)
+
+        monkeypatch.setattr(agy, "_within", removed)
+        missing, _ = dispatch.run(dispatch.workspace, {})
+    for completion, code in (
+        (cancelled, "antigravity_cancelled"),
+        (missing, "antigravity_spawn_failed"),
+    ):
+        assert completion.diagnostic == code
+        assert (completion.pid, completion.exit_code) == (None, None)
+        observed = completion.evidence["observed_version"]
+        assert observed == (None if stage == "probe" else agy.AGY_VERSION)
 
 
 def test_unrelated_credentials_reach_neither_process(dispatch):
@@ -328,6 +461,20 @@ def test_completion_refuses_failures_dispatch_cannot_produce(dispatch):
         )
 
     check = dispatch.adapter.validate_completion
+    spawn = {"stop_cause": "start_failed"}
+    probe = {
+        "process_pid": evidence["probe_pid"],
+        "stdout_bytes": 6,
+        "stdout_sha256": agy.digest(b"1.6.2\n"),
+    }
+    version_mismatch = failed(
+        "execution_failure", "antigravity_version_mismatch", **probe
+    )
+    version_mismatch = replace(
+        version_mismatch,
+        pid=None,
+        evidence={**version_mismatch.evidence, "pid": None, "observed_version": None},
+    )
     timeout = {"stop_cause": "timeout"}
     for possible in (
         failed("timeout", "antigravity_timeout", writer="may_live", **timeout),
@@ -349,6 +496,34 @@ def test_completion_refuses_failures_dispatch_cannot_produce(dispatch):
         failed("execution_failure", "antigravity_version_mismatch"),
         failed("protocol_failure", "antigravity_unsupported_platform"),
         failed("protocol_failure", "antigravity_missing_result", exit_code=3),
+        # Facts that one owned process cannot report together.
+        failed("execution_failure", "antigravity_nonzero_exit", exit_code=None),
+        failed("execution_failure", "antigravity_spawn_failed", **spawn),
+        failed(
+            "execution_failure",
+            "antigravity_spawn_failed",
+            writer="may_live",
+            **spawn,
+        ),
+        failed(
+            "execution_failure",
+            "antigravity_nonzero_exit",
+            exit_code=3,
+            stdout_bytes=agy.STDOUT_LIMIT + 1,
+        ),
+        failed(
+            "protocol_failure",
+            "antigravity_stdout_limit",
+            writer="may_live",
+            stop_cause="stdout_overflow",
+        ),
+        failed(
+            "execution_failure",
+            "antigravity_cleanup_unconfirmed",
+            writer="may_live",
+            cleanup_confirmed=False,
+        ),
+        version_mismatch,
     ):
         with pytest.raises(RouterError, match="completion_integrity"):
             check(dispatch.plan, contradictory)

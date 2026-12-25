@@ -35,6 +35,7 @@ ADAPTER_CONTRACT = "millrace-antigravity-print/v1"
 PROFILE_FORMAT = "millrace-antigravity-print-profile/v1"
 RESULT_FORMAT = "millrace-antigravity-print-result/v1"
 AGY_VERSION = "1.6.2"
+ACCEPTED_VERSIONS = {digest(f"{AGY_VERSION}{end}".encode()) for end in ("", "\n")}
 MODEL = "gemini-4-neon-high"
 PERMISSION_MODE = "always-proceed"
 INPUT_NAME = "antigravity-input.jsonl"
@@ -126,6 +127,9 @@ PREFLIGHT_FAILURES = {
     "antigravity_route_override",
     "antigravity_unsupported_platform",
 }
+# Stops that Core can observe before it has a child, and those that need none.
+CHILDLESS_STOPS = {"cancelled", "timeout", "start_failed", "unsupported_platform"}
+SPAWN_STOPS = {"start_failed", "unsupported_platform"}
 PROCESS_FIELDS = {
     "process_pid",
     "stdout_bytes",
@@ -305,6 +309,18 @@ def _terminal(raw: bytes) -> tuple[str, bytes]:
     return conversation, _response(terminal.get("response"))
 
 
+def _within(workspace: str, cwd: Path) -> bool:
+    """Whether `cwd` is now a physical directory beneath the captured workspace.
+
+    Core resolves both when it prepares the node. Each launch checks again,
+    because a directory can be replaced after that.
+    """
+    try:
+        return cwd.is_dir() and cwd.resolve(strict=True).is_relative_to(workspace)
+    except (OSError, RuntimeError):
+        return False
+
+
 def _process_facts(result: ProcessResult) -> dict[str, object]:
     return {
         "process_pid": result.pid,
@@ -400,6 +416,7 @@ class AntigravityPrintAdapter:
         on_started: Callable[[int], None],
     ) -> AdapterResult:
         details, stdin = _launch(plan)
+        workspace = text(details["workspace"])
         evidence: dict[str, object] = {
             "format": RESULT_FORMAT,
             "invocation_id": plan.invocation_id,
@@ -433,8 +450,7 @@ class AntigravityPrintAdapter:
 
         if sys.platform != "linux":
             return result("execution_failure", "antigravity_unsupported_platform")
-        # Core resolves the node's `cwd` beneath the captured plane workspace.
-        if not cwd.is_relative_to(text(details["workspace"])):
+        if not _within(workspace, cwd):
             return result("execution_failure", "antigravity_invalid_cwd")
         try:
             _check_environment(env)
@@ -477,11 +493,12 @@ class AntigravityPrintAdapter:
         transport, code, writer = _process_status(facts, probe.exit_code)
         if code is not None:
             return result(transport, code, writer, returncode=probe.exit_code)
-        expected = AGY_VERSION.encode()
-        if probe.stdout not in {expected, expected + b"\n"}:
+        if digest(probe.stdout) not in ACCEPTED_VERSIONS:
             return result(
                 "execution_failure", "antigravity_version_mismatch", returncode=0
             )
+        if not _within(workspace, cwd):
+            return result("execution_failure", "antigravity_invalid_cwd", returncode=0)
 
         evidence["observed_version"] = AGY_VERSION
         process = run(is_probe=False)
@@ -489,10 +506,6 @@ class AntigravityPrintAdapter:
         transport, code, writer = _process_status(facts, process.exit_code)
         if code is not None:
             return result(transport, code, writer, returncode=process.exit_code)
-        if not process.stdin_delivered or process.stdout_truncated:
-            return result(
-                "protocol_failure", "antigravity_invalid_stream", returncode=0
-            )
         try:
             conversation, response = _terminal(process.stdout)
         except RouterError as exc:
@@ -543,9 +556,7 @@ class AntigravityPrintAdapter:
                     or e["failure_code"] is not None
                     or completion.diagnostic
                     or completion.stderr
-                    or not process["stdin_delivered"]
-                    or not 0 < process["stdout_bytes"] <= STDOUT_LIMIT
-                    or process["stderr_bytes"] > STDERR_LIMIT
+                    or not process["stdout_bytes"]
                     or final["model"] != MODEL
                     or final["permission_mode"] != PERMISSION_MODE
                     or final["status"] != "SUCCESS"
@@ -604,8 +615,60 @@ def _validate_process(
         stop = p["stop_cause"]
         if stop is not None and stop not in STOP_CAUSES:
             raise RouterError("completion_integrity")
+        _validate_facts(evidence, p, completion)
     _validate_status(evidence, p, completion)
     return p
+
+
+def _validate_facts(
+    evidence: Mapping[str, object],
+    process: dict[str, object],
+    completion: CompletionFacts,
+) -> None:
+    """Refuse facts that Core's owned process cannot report together."""
+    probe = evidence["observed_version"] is None
+    stop, exit_code = process["stop_cause"], completion.exit_code
+    confirmed, forced = process["cleanup_confirmed"], process["cleanup_forced"]
+    sizes = (process["stdout_bytes"], process["stderr_bytes"])
+    limits = (PROBE_LIMIT, PROBE_LIMIT) if probe else (STDOUT_LIMIT, STDERR_LIMIT)
+    over = [size > limit for size, limit in zip(sizes, limits, strict=True)]
+    delivered = process["stdin_delivered"]
+    if exit_code is not None and type(exit_code) is not int:
+        raise RouterError("completion_integrity")
+    if process["process_pid"] is None:
+        # Nothing was spawned. Only the probe has no input left to deliver.
+        valid = (
+            stop in CHILDLESS_STOPS
+            and exit_code is None
+            and sizes == (0, 0)
+            and confirmed
+            and not forced
+            and delivered is probe
+        )
+    else:
+        valid = (
+            stop not in SPAWN_STOPS
+            # Confirmed cleanup includes the reaped root and its exit code.
+            and not (confirmed and exit_code is None)
+            and not (stop == "stdout_overflow" and not over[0])
+            and not (stop == "stderr_overflow" and not over[1])
+            and not (stop == "stdin_failed" and delivered)
+            and not (probe and not delivered)
+            # An unannounced child exists only when its setup failed.
+            and (probe or completion.pid is not None or stop == "io_failed")
+        )
+        if stop is None:
+            # The root exited by itself, within its limits and with its input
+            # delivered. Core signals such a group only after a nonzero exit.
+            valid = (
+                valid
+                and exit_code is not None
+                and not any(over)
+                and delivered
+                and (exit_code != 0 or (confirmed and not forced))
+            )
+    if not valid:
+        raise RouterError("completion_integrity")
 
 
 def _validate_status(
@@ -630,18 +693,19 @@ def _validate_status(
         elif process["process_pid"] is None:
             valid = False
         elif evidence["observed_version"] is None:
-            code = "antigravity_version_mismatch"
+            # A clean probe ends here on its version, or on a replaced `cwd`.
+            code = (
+                "antigravity_invalid_cwd"
+                if process["stdout_sha256"] in ACCEPTED_VERSIONS
+                else "antigravity_version_mismatch"
+            )
             valid = actual == ("execution_failure", code, "stopped")
         elif completion.transport == "completed":
             valid = actual == expected
         else:
-            valid = (
-                evidence["failure_code"] in STREAM_FAILURES
-                and actual[::2] == ("protocol_failure", "stopped")
-                and (
-                    bool(process["stdin_delivered"])
-                    or evidence["failure_code"] == "antigravity_invalid_stream"
-                )
+            valid = evidence["failure_code"] in STREAM_FAILURES and actual[::2] == (
+                "protocol_failure",
+                "stopped",
             )
     if not valid:
         raise RouterError("completion_integrity")

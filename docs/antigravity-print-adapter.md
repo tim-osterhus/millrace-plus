@@ -27,8 +27,10 @@ The captured `profiles/agy.json` selects the exact model.
 Set the node's `invoke.binding` to the binding name and its `invoke.config`
 to `{"prompt":"prompts/review.md"}`. Use `result: "json-v1"` and declare the
 valid outcomes. The captured profile is the only model setting. The turn runs
-in the node's `cwd`, which must stay beneath the plane workspace. Use a known
-executable or host locator when selecting an installation.
+in the node's `cwd`, which must stay beneath the plane workspace. The adapter
+checks the physical directory again before each launch and otherwise stops with
+`antigravity_invalid_cwd`. The turn itself can still reach other paths. Use a
+known executable or host locator when selecting an installation.
 
 Declare the environment names the native login needs, typically `HOME`. Both
 native processes receive only the declared names in this list, plus Core's
