@@ -5,8 +5,8 @@
 Stock graph examples and independent copies are documented in [Workflows](workflows.md) and [Catalog](catalog.md). Their Claude binding is an editable example; it does not impose Claude settings semantics on Pi/Codex. The legacy compiler-format workflow resource API is excluded from current artifacts.
 
 
-This page describes the optional native adapters in the development Millrace Plus
-0.23.2 candidate. Public 0.23.1 qualification remains evidence for its original bytes.
+This page describes the optional native adapters in Millrace Plus 0.23.5.
+Qualification of an earlier release remains evidence for its original bytes.
 Native qualification remains scoped to the source, artifacts, CLI and selected route in its recorded receipt.
 
 The split is strict. Core owns generic graph validation, durable state,
@@ -59,10 +59,10 @@ The base distribution declares no runtime dependencies. The optional `router`
 extra declares the one-way dependency `millrace-ai>=0.23.0,<0.24.0`.
 
 The `router` extra keeps its older Core lower bound for unchanged Pi and Claude
-consumers. Codex and OpenCode require Core 0.23.2 or later plus owned-process-v1
-when invoked. Installing an older Core remains possible but produces a counted,
-stopped preflight failure for those two consumers before any native preparation
-or child launch. Use matched development artifacts for their offline proof.
+consumers. Codex, OpenCode, Droid, Millforge, Prime, Forge and Antigravity
+require Core 0.23.2 or later plus owned-process-v1 when invoked. Installing an
+older Core remains possible but produces a counted, stopped preflight failure
+for those consumers before any native preparation or child launch. Use matched development artifacts for their offline proof.
 
 The `millrace-plus` console script runs `millrace_plus.router.cli:cli`.
 `python -m millrace_plus.router` is the module form of the same entry point.
@@ -78,7 +78,7 @@ The `millrace-plus` console script runs `millrace_plus.router.cli:cli`.
 - Equal package metadata is not compatibility evidence. The handshake, not the
   version string, decides whether a Core is usable.
 
-Codex and OpenCode additionally require Core 0.23.2 or later with public
+Those consumers additionally require Core 0.23.2 or later with public
 `millrace.router.process.OWNED_PROCESS_CONTRACT = "owned-process-v1"` at live
 invocation. That consuming-contract gate precedes native host preparation,
 version probing and spawning. Missing/unsupported capability or an older Core
@@ -707,8 +707,8 @@ model or effort, detached effects, other providers or arbitrary platforms.
 
 ## LAD copied-worker boundary
 
-New `bundled:lad` copies use graph-v4 and need the matched optional-limits Core
-0.23.2 candidate. They omit the two overall run bounds, retain parallel capacity
+New `bundled:lad` copies use graph-v4 and need Core 0.23.2 or later for its
+optional limits. They omit the two overall run bounds, retain parallel capacity
 two, and keep finite 1,800-second native and 10-second command invocation
 limits. Explicit operator limits still apply. Existing finite v3/v7 runs retain
 their captured startup limits and original elapsed anchor.
