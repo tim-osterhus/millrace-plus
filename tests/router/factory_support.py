@@ -23,6 +23,7 @@ from millrace_plus import factory_runtime as factory
 from millrace_plus import lad_service_runtime as lad
 from millrace_plus.cicd_source import filesystem_identity
 from millrace_plus.cicd_v2_runtime import V2Home, initialize, prepare
+from millrace_plus.factory_candidate import settlement_pending
 from millrace_plus.factory_records import validate_state
 from millrace_plus.lad_service import Service
 from millrace_plus.local_intake import strict_json
@@ -744,7 +745,8 @@ def until_jobs(fixture, count, *, statuses=None, invocation_deadline=False):
             )
 
     def done():
-        rows = factory.Home(fixture.home).intake.tasks()
+        home = factory.Home(fixture.home)
+        rows = home.intake.tasks()
         if len(rows) != count:
             return None
         view = current_view()
@@ -764,7 +766,10 @@ def until_jobs(fixture, count, *, statuses=None, invocation_deadline=False):
             or any(plane.get("cursor") == "hold" for plane in view["planes"].values())
         ):
             raise AssertionError(json.dumps([actual, view.get("planes")]))
-        return rows if actual == expected else None
+        if actual != expected or settlement_pending(home) is not None:
+            # A row turns terminal just before its job records the outcome.
+            return None
+        return rows
 
     if invocation_deadline:
         assert_pinned_run_is_latest()
