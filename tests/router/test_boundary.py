@@ -76,6 +76,7 @@ def test_production_imports_only_public_core_modules() -> None:
     assert [p.name for p in modules] == [
         "__init__.py",
         "__main__.py",
+        "antigravity.py",
         "claude.py",
         "cli.py",
         "codex.py",
