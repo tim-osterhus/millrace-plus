@@ -72,7 +72,9 @@ def test_immutable_public_pins_cannot_name_git_or_owner_paths(path):
 def test_immutable_public_pins_remain_source(surface):
     selected = _config_with_pins()
     path_policy = cc.parse(cc.stock_path_policy())
-    path_policy["rules"].append({"surface": surface, "prefixes": ["frontend"], **REASON})
+    path_policy["rules"].append(
+        {"surface": surface, "prefixes": ["frontend"], **REASON}
+    )
     path_policy_ref = cc.make_ref("path-policy.json", cc.encode(path_policy))
     selected["path_policy_ref"] = path_policy_ref
     for command in selected["commands"]:
@@ -110,7 +112,9 @@ def test_immutable_public_baseline_captures_both_lanes_and_refuses_drift(runtime
                 row for row in validation["entries"] if row["path"] != "frontend/.npmrc"
             ],
         }
-        with pytest.raises(records.CicdV2Error, match="structural_delta_path_forbidden"):
+        with pytest.raises(
+            records.CicdV2Error, match="structural_delta_path_forbidden"
+        ):
             tree_delta(validation, removed)
         pinned_entry = next(
             row for row in validation["entries"] if row["path"] == "frontend/.npmrc"
@@ -123,7 +127,9 @@ def test_immutable_public_baseline_captures_both_lanes_and_refuses_drift(runtime
                 {"path": "frontend/.npmrc", "before": pinned_entry, "after": None},
             ],
         }
-        with pytest.raises(records.CicdV2Error, match="structural_delta_path_forbidden"):
+        with pytest.raises(
+            records.CicdV2Error, match="structural_delta_path_forbidden"
+        ):
             apply_delta(fixture.val, deletion, home.ci.workspace)
         assert public_config.read_bytes() == PUBLIC_FILES["frontend/.npmrc"]
 

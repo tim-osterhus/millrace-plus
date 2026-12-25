@@ -17,12 +17,12 @@ Its ordinary workflow copies run without a Plus catalog service.
 
 ## Release status
 
-The Plus 0.23.3 release pairs `millrace-plus==0.23.3` with the published
-`millrace-ai==0.23.2`. The tested Factory-to-GitHub setup also uses
+The Plus 0.23.5 release pairs `millrace-plus==0.23.5` with the published
+`millrace-ai==0.23.3`. The tested Factory-to-GitHub setup also uses
 `millrace-os==0.23.2`. Check PyPI for availability after the tagged publication
 workflow verifies the Plus wheel and sdist. [PyPI project page](https://pypi.org/project/millrace-plus/)
 
-The Codex, OpenCode, Droid, Millforge, Prime and Forge adapters need
+The Codex, OpenCode, Droid, Millforge, Prime, Forge and Antigravity adapters need
 `millrace-ai>=0.23.2` with the public `owned-process-v1` capability at
 invocation. The optional `router` extra keeps `millrace-ai>=0.23.0,<0.24.0` for
 unchanged Pi and Claude consumers under execution-v2. An older Core gives a
@@ -30,19 +30,19 @@ counted, stopped preflight failure before native preparation or child launch.
 Equal versions alone do not establish execution or helper compatibility.
 
 Native evidence applies to the artifacts, routes, and platforms in the recorded
-qualification. [Release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/release.md)
+qualification. [Release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/release.md)
 
 ## Installation
 
 Python 3.11 or newer is required. The base package does not transitively install Core or OS.
 
 ```sh
-python -m pip install "millrace-plus==0.23.3"
+python -m pip install "millrace-plus==0.23.5"
 millrace-plus catalog list
 millrace-plus catalog init bundled:software-change ./workflow
 ```
 
-Install `millrace-plus[router]==0.23.3` with `millrace-ai==0.23.2` to operate
+Install `millrace-plus[router]==0.23.5` with `millrace-ai==0.23.3` to operate
 workflows on the matched Core. The host requires `millrace-router-execution/v2`.
 The tested Factory-to-GitHub setup uses OS for the F1 stage. OS 0.23.2
 requires Python 3.12 or newer.
@@ -64,9 +64,24 @@ physical folder, and package upgrades leave existing copies unchanged.
 
 Use `millrace-plus catalog home set /absolute/path/to/catalog` to save a per-user catalog root that survives package upgrades.
 An explicit `--catalog-home` overrides the saved selection. `catalog home reset` restores the default.
-See [catalog](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/catalog.md), [workflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/workflows.md), and [authoring](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/authoring.md).
+See [catalog](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/catalog.md), [workflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/workflows.md), and [authoring](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/authoring.md).
 
-## What 0.23.3 adds
+## What 0.23.5 adds
+
+- **Antigravity CLI.** Run one fresh Antigravity CLI 1.6.2 turn on Linux with
+  the exact model `gemini-4-neon-high` and an existing subscription login.
+  [Antigravity adapter](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/antigravity-print-adapter.md)
+- **Codex CLI 0.177.3.** Codex profiles accept 0.163.0 or 0.177.3 as an exact
+  pin. Existing 0.163.0 profiles are unchanged. [Adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/router-adapters.md)
+- **Host paths for persistent LAD.** `lad init --host-paths FILE` gives a native
+  worker the host-path aliases it needs. [Persistent LAD](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/persistent-lad.md)
+- **Pinned public Factory files.** An operator can pin a reviewed public file
+  whose name the credential guard reserves. [Software Factory](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/software-factory.md)
+- **Guarded revision acceptance.** `accept_revision` forwards the
+  `expected_previous_request_id` check of `millrace-ai>=0.23.3` and refuses it
+  on an older Core. [Adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/router-adapters.md)
+
+## What 0.23.3 added
 
 - **Retained-tree commit.** Create one exact Git commit from a settled Software
   Factory F1 candidate without writing into either workarea.
@@ -121,8 +136,8 @@ Each guide states the exact evidence behind its surface and what remains unquali
 
 Plus calls public Core controls and supplies external adapters. It owns no second runtime state store.
 The old resource/selection API is retired. Historical manifest workflows are absent from this release.
-The [command-only quickstart](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/router-command-quickstart.md) authors, runs, edits and expands two headless instances.
-See [adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.2/docs/router-adapters.md) and [public validation](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.3/docs/public-validation.md).
+The [command-only quickstart](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/router-command-quickstart.md) authors, runs, edits and expands two headless instances.
+See [adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/router-adapters.md) and [public validation](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/public-validation.md).
 
 Stock native examples choose Claude Code. Configure the selected native runtime deliberately before execution.
 The three packaged skills are advisory package data, not runtime-installed authority.

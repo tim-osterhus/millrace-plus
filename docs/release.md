@@ -31,7 +31,33 @@ The tag workflow passes the verified pair to the PyPI upload job, which uses the
 registry downloads against the qualification digests and installs the public
 wheel with the matched Core and OS wheels in a fresh environment.
 
-## 0.23.3 release
+## 0.23.5 release
+
+Check PyPI for release availability. The tagged publication workflow uploads the
+Plus wheel and sdist qualified by Public CI. [PyPI project page](https://pypi.org/project/millrace-plus/)
+
+| Surface | Contract |
+| --- | --- |
+| Plus package | `millrace-plus==0.23.5` |
+| Matched Core package | `millrace-ai==0.23.3` |
+| Matched OS package | `millrace-os==0.23.2` |
+| Runtime dependency | None |
+| Optional router dependency | `millrace-ai>=0.23.0,<0.24.0` |
+| Owned-process adapter minimum (all native adapters except Pi and Claude) | `millrace-ai>=0.23.2` plus `owned-process-v1` |
+| Guarded `accept_revision` minimum | `millrace-ai>=0.23.3` |
+| Public execution contract | `millrace-router-execution/v2` |
+
+This release adds the Antigravity CLI adapter, the Codex CLI 0.177.3 profile
+pin, host paths for persistent LAD, pinned public Factory files and the guarded
+`accept_revision` precondition. Deterministic fake-process tests cover the
+Antigravity and Codex adapters. They do not qualify a live route.
+
+## Published 0.23.4 release
+
+Plus 0.23.4 kept the 0.23.3 workflow behavior and introduced the qualified
+publication steps above. [Tagged release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.4/docs/release.md)
+
+## Published 0.23.3 release
 
 Check PyPI for release availability. The tagged publication workflow verifies
 and publishes the Plus wheel and sdist. [PyPI project page](https://pypi.org/project/millrace-plus/)

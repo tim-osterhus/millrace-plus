@@ -15,12 +15,12 @@ from release_artifact import PACKAGE, is_digest, names, require, sha256
 
 PEERS = {
     "MILLRACE_TEST_CORE_WHEEL": (
-        "millrace_ai-0.23.2-py3-none-any.whl",
-        "bc6ccd5a3de66c32d4e9122fa467cae6f01f0fabbb541d8a83893ab40542b41a",
+        "millrace_ai-0.23.3-py3-none-any.whl",
+        "0a4eee555953319c09c7bcff044a7640eff3512f49947305544a0a65c9685a8a",
     ),
     "MILLRACE_TEST_CORE_SDIST": (
-        "millrace_ai-0.23.2.tar.gz",
-        "b1b8123f05ea092aca38d884dc27b853acd41ca6a1ac970842b85645c140315a",
+        "millrace_ai-0.23.3.tar.gz",
+        "52e62c505b6ed4880ac7535ca725aa538d63d7a11654ed35dce365308c7fe01b",
     ),
     "MILLRACE_TEST_OS_PEER_WHEEL": (
         "millrace_os-0.23.2-py3-none-any.whl",
@@ -69,7 +69,7 @@ def download_peers(directory, *, matched_only=False):
     for package, version, keys in (
         (
             "millrace-ai",
-            "0.23.2",
+            "0.23.3",
             ("MILLRACE_TEST_CORE_WHEEL", "MILLRACE_TEST_CORE_SDIST"),
         ),
         ("millrace-os", "0.23.2", ("MILLRACE_TEST_OS_PEER_WHEEL",)),
@@ -132,7 +132,7 @@ from pathlib import Path
 import millrace, millrace_os, millrace_plus
 
 for package, expected in (
-    ("millrace-ai", "0.23.2"),
+    ("millrace-ai", "0.23.3"),
     ("millrace-os", "0.23.2"),
     ("millrace-plus", sys.argv[1]),
 ):

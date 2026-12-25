@@ -4,8 +4,8 @@ bundle=$1
 program=$2
 shift 2
 version=$(python3 .github/ci/release_artifact.py version)
-export MILLRACE_TEST_CORE_WHEEL="$bundle/peers/millrace_ai-0.23.2-py3-none-any.whl"
-export MILLRACE_TEST_CORE_SDIST="$bundle/peers/millrace_ai-0.23.2.tar.gz"
+export MILLRACE_TEST_CORE_WHEEL="$bundle/peers/millrace_ai-0.23.3-py3-none-any.whl"
+export MILLRACE_TEST_CORE_SDIST="$bundle/peers/millrace_ai-0.23.3.tar.gz"
 export MILLRACE_TEST_OS_PEER_WHEEL="$bundle/peers/millrace_os-0.23.2-py3-none-any.whl"
 export MILLRACE_TEST_BASELINE_PLUS_WHEEL="$bundle/peers/millrace_plus-0.23.0-py3-none-any.whl"
 export MILLRACE_TEST_PLUS_WHEEL="$bundle/dist/millrace_plus-${version}-py3-none-any.whl"

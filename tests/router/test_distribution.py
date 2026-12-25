@@ -30,7 +30,7 @@ from millrace.router import execution
 
 PLUS_ROOT = Path(__file__).resolve().parents[2]
 CORE_ROOT = Path(execution.__file__).resolve().parents[3]
-VERSION = "0.23.2"
+VERSION = "0.23.3"
 PLUS_CANDIDATE_VERSION = tomllib.loads((PLUS_ROOT / "pyproject.toml").read_text())[
     "project"
 ]["version"]

@@ -70,7 +70,7 @@ def test_public_workflow_boundary_exposes_only_the_verdict_arbiter_contract() ->
 def test_public_release_text_points_to_pypi_for_availability() -> None:
     for name in ("README.md", "docs/release.md"):
         text = _text(name).lower()
-        assert "0.23.3" in text
+        assert "0.23.5" in text
         assert "https://pypi.org/project/millrace-plus/" in text
         assert "publication" in text
         assert "0.0.0" not in text
@@ -80,7 +80,7 @@ def test_public_release_text_identifies_exact_bundle_and_independent_members() -
     """Successor: exact source-bound component pairing replaces old bundle pins."""
     for name in ("README.md", "docs/release.md"):
         text = _text(name)
-        assert "millrace-ai==0.23.2" in text and "millrace-plus==0.23.3" in text
+        assert "millrace-ai==0.23.3" in text and "millrace-plus==0.23.5" in text
         assert "millrace-os==0.23.2" in text
         assert "millrace-ai>=0.23.2" in text and "owned-process-v1" in text
         assert "matched" in text and "publication" in text

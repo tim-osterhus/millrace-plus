@@ -1,12 +1,12 @@
 # Public validation
 
 Run the complete active suite on Python 3.12 or newer. Supply absolute paths
-to the public Core 0.23.2 wheel and sdist, the public OS 0.23.2 wheel, and the
+to the public Core 0.23.3 wheel and sdist, the public OS 0.23.2 wheel, and the
 public Plus 0.23.0 baseline wheel.
 
 ```sh
-export MILLRACE_TEST_CORE_WHEEL=/absolute/path/to/millrace_ai-0.23.2-py3-none-any.whl
-export MILLRACE_TEST_CORE_SDIST=/absolute/path/to/millrace_ai-0.23.2.tar.gz
+export MILLRACE_TEST_CORE_WHEEL=/absolute/path/to/millrace_ai-0.23.3-py3-none-any.whl
+export MILLRACE_TEST_CORE_SDIST=/absolute/path/to/millrace_ai-0.23.3.tar.gz
 export MILLRACE_TEST_OS_PEER_WHEEL=/absolute/path/to/millrace_os-0.23.2-py3-none-any.whl
 export MILLRACE_TEST_BASELINE_PLUS_WHEEL=/absolute/path/to/millrace_plus-0.23.0-py3-none-any.whl
 base="$(mktemp -d /tmp/mp.XXXXXX)"
