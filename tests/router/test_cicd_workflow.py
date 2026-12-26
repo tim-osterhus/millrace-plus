@@ -27,6 +27,7 @@ from cicd_support import (
     initialized,
     new_id,
     run_check,
+    wait_start_barrier,
 )
 
 from millrace_plus import catalog
@@ -80,9 +81,9 @@ def _waiting(fx: dict[str, object]) -> bool:
 def _checked_in(fx: dict[str, object], invocation: str) -> bool:
     """Whether the wait step itself has confirmed that its run is running.
 
-    Core reports the step active as soon as its process exists. A pause that lands
-    before the step has read its run makes it refuse with `run_not_running`; from
-    this point on the same pause wakes it.
+    Core reports the step active as soon as its process exists. Waiting for the
+    step's own read keeps ordinary journeys past that window;
+    `test_pause_before_the_wait_step_reads_its_run_wakes_it` covers the window.
     """
     home = Path(str(fx["home"]))
     if not (home / "cicd-v2.json").exists():
@@ -1496,6 +1497,114 @@ def test_idle_wait_observes_applied_pause_and_resumes_useful_work(
         assert (files(fx, event_id) / "report.json").read_bytes() == report
     finally:
         release.write_text("fixture cleanup\n")
+        run_id = run_id or _run_id(fx)
+        if run_id is not None:
+            _cancel_foreground(fx, run_id, thread)
+        else:
+            thread.join(30)
+            assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("scope", ["run", "plane"])
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_pause_before_the_wait_step_reads_its_run_wakes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, scope: str
+) -> None:
+    """An operator pause that beats the wait step's first read is a clean wake.
+
+    The real step is parked after its process starts and before it reads its run.
+    Core applies the pause, then the step continues and sees only the paused run.
+    """
+    ready, release = wait_start_barrier(monkeypatch, tmp_path, version)
+    if version == "v1":
+        fx = initialized(tmp_path)
+        service = home(fx)
+    else:
+        from cicd_v2_support import initialized as initialized_v2
+
+        from millrace_plus.cicd_v2_runtime import V2Home
+
+        fx = initialized_v2(tmp_path)
+        service = V2Home(Path(str(fx["home"])))
+    thread, failures = _foreground(fx, _start)
+    run_id = None
+    try:
+        _wait_for(ready, 60)
+        parked = _run(fx)
+        run_id = str(parked["id"])
+        wait_id = parked["planes"]["main"]["active_invocation"]
+        assert nodes(parked) == ["reconcile", "claim", "wait_event"]
+        assert parked["invocations"][-1]["id"] == wait_id
+        request = new_id()
+        pause, target = (
+            (control.pause_run, {})
+            if scope == "run"
+            else (control.pause_plane, {"plane_id": "main"})
+        )
+        receipt = pause(
+            str(fx["instance"]), run_id, state_home=fx["state"],
+            request_id=request, **target,
+        )
+        assert receipt["status"] != "refused", receipt
+        deadline = time.monotonic() + 30
+        while True:
+            applied = control.inspect_run(
+                str(fx["instance"]), run_id, state_home=fx["state"]
+            )
+            observed, = [row for row in applied["controls"]
+                         if row["request_id"] == request]
+            assert observed["status"] != "refused", observed
+            if observed["status"] == "applied":
+                break
+            assert time.monotonic() < deadline, observed
+            thread.join(0.05)
+        # The race under test: the run is paused and the step has read nothing.
+        assert applied["status"] == "paused" and thread.is_alive()
+        assert wait_id in applied["inflight_invocations"]
+        assert not any(row["invocation_id"] == wait_id
+                       for row in applied["completions"])
+        release.touch()
+        thread.join(30)
+        assert not thread.is_alive(), f"wait step ignored the {scope} pause"
+        assert not failures, failures
+
+        paused = _run(fx)
+        done, = [row for row in paused["completions"]
+                 if row["invocation_id"] == wait_id]
+        assert (done["transport"], done["classification"], done["outcome"]) == (
+            "completed", "semantic", "WAKE"
+        ), done["stderr"]
+        assert json.loads(done["stdout"])["summary"] == "control_applied"
+        assert done["exit_code"] == 0 and done["effective_writer"] == "stopped"
+        assert paused["status"] == "paused" and paused["quiescent"]
+        plane = paused["planes"]["main"]
+        if scope == "run":
+            assert paused["run_gate"] == {
+                "reason": "operator_pause", "request_id": request
+            }
+            assert plane["status"] != "paused"
+        else:
+            assert paused["run_gate"] is None
+            assert (plane["status"], plane["pause_reason"]) == (
+                "paused", "operator_pause"
+            )
+
+        # New work stays queued and untouched for as long as the pause holds.
+        accepted = service.submit(event(tmp_path, str(fx["head"])))
+        input_id = str(accepted["event_id" if version == "v1" else "input_id"])
+        assert service.task(input_id)["status"] == "queued"
+        assert service.load_state(input_id) is None
+        assert _run(fx)["count"] == paused["count"] == 3
+
+        # Resume routes the saved wake straight to the claim, not hold recovery.
+        resumed = drive(fx, _resume)
+        assert nodes(resumed)[:5] == [
+            "reconcile", "claim", "wait_event", "claim", "freeze"
+        ]
+        assert service.task(input_id)["status"] == "held"
+        assert run_check(Path(str(fx["target"]))).returncode == 0
+    finally:
+        release.touch()
         run_id = run_id or _run_id(fx)
         if run_id is not None:
             _cancel_foreground(fx, run_id, thread)

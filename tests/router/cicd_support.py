@@ -275,6 +275,68 @@ _Runtime._wait = _wait_with_readiness
     return ready, release
 
 
+def wait_start_barrier(
+    monkeypatch: pytest.MonkeyPatch, root: Path, version: str
+) -> tuple[Path, Path]:
+    """Park the first real wait step before it reads its run, in an owned copy.
+
+    The step's process exists, so Core reports it in flight, but the step has not
+    looked at its run yet. Core and the step's own reads remain unmodified.
+    """
+    import shutil
+
+    from millrace_plus import catalog
+
+    ready, release = root / "wait-start-ready", root / "wait-start-release"
+    module = {"v1": "cicd_runtime", "v2": "cicd_v2_runtime"}[version]
+    wrapper = f"""
+# Test-owned start barrier, added before Core captures this workflow copy.
+import time as _start_time
+from millrace_plus.{module} import Runtime as _StartRuntime
+_unparked_current = _StartRuntime.current
+def _current_after_release(self, node):
+    ready = Path({str(ready)!r})
+    release = Path({str(release)!r})
+    if node == "wait_event" and not ready.exists():
+        ready.touch()
+        end = _start_time.monotonic() + 60
+        while not release.exists():
+            if _start_time.monotonic() >= end:
+                raise RuntimeError("test wait start barrier expired")
+            _start_time.sleep(0.01)
+    return _unparked_current(self, node)
+_StartRuntime.current = _current_after_release
+"""
+
+    def park(workflow: Path) -> None:
+        script = workflow / "scripts" / "step.py"
+        raw = script.read_text()
+        marker = 'if __name__ == "__main__":'
+        assert raw.count(marker) == 1
+        script.write_text(raw.replace(marker, wrapper + "\n" + marker))
+
+    if version == "v1":
+        original_init = catalog.init_template
+
+        def prepare(*args, **kwargs):
+            result = original_init(*args, **kwargs)
+            park(Path(args[1]))
+            return result
+
+        monkeypatch.setattr(catalog, "init_template", prepare)
+    else:
+        original_copy = shutil.copytree
+
+        def copy(source, destination, *args, **kwargs):
+            result = original_copy(source, destination, *args, **kwargs)
+            if Path(destination).name == "workflow":
+                park(Path(destination))
+            return result
+
+        monkeypatch.setattr(shutil, "copytree", copy)
+    return ready, release
+
+
 def initialized(tmp_path: Path, **changes: object) -> dict[str, object]:
     """Real target, peer, frozen config and `initialize` through public Plus."""
     from millrace_plus.cicd_runtime import initialize

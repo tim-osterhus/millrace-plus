@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import stat
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -82,6 +83,26 @@ class CicdError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+def operator_paused(run: Mapping[str, object], plane_id: str) -> bool:
+    """Whether an operator pause is the only thing stopping this public run view.
+
+    `pause_run` sets a run gate and `pause_plane` pauses the plane. Any other
+    recorded reason (a hold, a cancel, an unknown writer, a limit, a locked
+    edit) or a cancel request makes this false.
+    """
+    planes = cast(Mapping[str, Mapping[str, object]], run["planes"])
+    gate = cast(Mapping[str, object] | None, run["run_gate"])
+    reasons = [] if gate is None else [gate["reason"]]
+    if planes[plane_id]["status"] == "paused":
+        reasons.append(planes[plane_id]["pause_reason"])
+    return (
+        run["status"] == "paused"
+        and not run["cancel_requested"]
+        and bool(reasons)
+        and all(reason == "operator_pause" for reason in reasons)
+    )
 
 
 def digest(value: object) -> str:

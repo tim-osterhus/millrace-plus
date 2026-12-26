@@ -952,6 +952,8 @@ class Runtime:
             self.controls / "scripts" / "step.py",
             os.getpid(),
             Path.cwd(),
+            # The idle wait starts no work, and the pause wakes it.
+            admit_operator_pause=node == "wait_event",
         )
 
     def _active(self) -> dict[str, object] | None:
@@ -1483,7 +1485,12 @@ class Runtime:
 
             def control() -> str | None:
                 view = self._run(str(mine["run_id"]))
-                if view.get("run_gate") or view.get("cancel_requested"):
+                plane = cast(dict[str, dict[str, object]], view["planes"])["main"]
+                if (
+                    view.get("run_gate")
+                    or view.get("cancel_requested")
+                    or plane["status"] == "paused"
+                ):
                     return "control_applied"
                 if any(
                     row.get("status") == "queued"

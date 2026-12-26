@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from . import check_contracts as cc
-from .cicd_records import CicdError
+from .cicd_records import CicdError, operator_paused
 from .cicd_source import (
     _git_read,
     baseline_links,
@@ -521,6 +521,8 @@ def bind_invocation(
     script: Path,
     pid: int,
     cwd: Path,
+    *,
+    admit_operator_pause: bool = False,
 ) -> dict[str, object]:
     """Bind the actual caller to public Core facts, within its own deadline.
 
@@ -528,6 +530,9 @@ def bind_invocation(
     pins the instance, project, host settings and captured control bytes. A
     PID awaiting publication is re-observed at the captured idle cadence, within
     the same invocation's deadline. The retained observation is public evidence.
+
+    The run must be running. ``admit_operator_pause`` also binds a run that only
+    an operator's pause stops, for a step that starts no work and wakes on it.
     """
     import time
 
@@ -570,10 +575,14 @@ def bind_invocation(
             for row in cast(list[dict[str, object]], observed["runs"])
             if row.get("status") not in {"succeeded", "failed", "cancelled"}
         ]
-        if len(runs) != 1 or runs[0].get("status") != "running":
+        if len(runs) != 1:
             raise CicdError("run_not_running")
         run_id = str(runs[0]["id"])
         view = control.inspect_run(instance, run_id, state_home=state_home)
+        if runs[0].get("status") != "running" and not (
+            admit_operator_pause and operator_paused(view, expected_plane)
+        ):
+            raise CicdError("run_not_running")
         validation_ref = descriptor["validation_ref"]
         raw_validation = _read(execution_home / "project/main" / validation_ref["path"])
         if hashlib.sha256(raw_validation).hexdigest() != validation_ref["sha256"]:

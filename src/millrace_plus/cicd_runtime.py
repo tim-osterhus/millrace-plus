@@ -33,6 +33,7 @@ from .cicd_records import (
     event_from_key,
     event_identity,
     intake_key,
+    operator_paused,
     read_bounded,
     read_log,
     ref,
@@ -732,9 +733,14 @@ class Runtime:
             for row in cast(list[dict[str, object]], view["runs"])
             if row["status"] not in TERMINAL
         ]
-        if len(runs) != 1 or runs[0]["status"] != "running":
+        if len(runs) != 1:
             raise CicdError("run_not_running")
         run = self._run(str(runs[0]["id"]))
+        paused = runs[0]["status"] != "running"
+        # An operator can pause before the idle wait first reads its run. Only
+        # that step may go on: it starts no work and the pause wakes it.
+        if paused and not (node == "wait_event" and operator_paused(run, "main")):
+            raise CicdError("run_not_running")
         active = _mapping(_mapping(run["planes"])["main"]).get("active_invocation")
         mine = [
             row
@@ -742,6 +748,9 @@ class Runtime:
             if row["id"] == active
         ]
         if len(mine) != 1 or mine[0]["node"] != node or mine[0]["plane_id"] != "main":
+            raise CicdError("invocation_mismatch")
+        if paused and mine[0]["status"] not in {"reserved", "active"}:
+            # A pause keeps the plane pointing at a finished, unrouted step.
             raise CicdError("invocation_mismatch")
         return run, mine[0]
 

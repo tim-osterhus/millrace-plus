@@ -379,6 +379,171 @@ def test_bind_awaits_pid_of_same_invocation(
     assert list(views) == []
 
 
+OPERATOR_GATE = {"reason": "operator_pause", "request_id": "req-1"}
+
+
+def _paused_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str,
+    *,
+    run: dict[str, object],
+    plane: dict[str, object],
+    row: dict[str, object],
+    others: list[dict[str, object]],
+):
+    """A v1 or v2 step runtime, called from the invocation of a paused public run."""
+    from types import SimpleNamespace
+
+    from millrace_plus import cicd_runtime, cicd_v2_runtime
+    from millrace_plus.local_intake import canonical
+    from millrace_plus.router import control
+
+    home = tmp_path.resolve()
+    cwd = home / "project/main"
+    cwd.mkdir(parents=True)
+    script = home / "controls/scripts/step.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes(b"# captured control\n")
+    draft = {"revision_id": "rev-1", "files": {}}
+    validation = canonical({"valid": True, "draft_revision": draft})
+    (cwd / "validation.json").write_bytes(validation)
+    project = str(home / "project")
+    descriptor = {
+        "execution_home": str(home),
+        "state_home": str(home / "state"),
+        "instance_id": "inst-1",
+        "project_root": project,
+        "host_paths": {},
+        "control_hashes": {
+            "scripts/step.py": hashlib.sha256(script.read_bytes()).hexdigest()
+        },
+        "validation_ref": {
+            "path": "validation.json",
+            "sha256": hashlib.sha256(validation).hexdigest(),
+        },
+        "poll_seconds": 0.001,
+    }
+    (home / "execution.json").write_bytes(canonical(descriptor))
+    view = _view(
+        **{
+            "node": "wait_event",
+            "pid": os.getpid(),
+            "cwd": str(cwd),
+            "argv": ["python3", str(script), "wait_event"],
+        }
+        | row
+    )
+    view.update(
+        {
+            "status": "paused",
+            "run_gate": OPERATOR_GATE,
+            "cancel_requested": False,
+            "draft_revision": draft,
+            "startup_revision_id": "rev-1",
+        }
+        | run
+    )
+    view["planes"]["main"].update({"status": "running", "pause_reason": None} | plane)
+    monkeypatch.setattr(
+        control,
+        "inspect_instance",
+        lambda *_args, **_kwargs: {
+            "project_root": project,
+            "host_paths": {},
+            "runs": [{"id": "run-1", "status": view["status"]}, *others],
+        },
+    )
+    monkeypatch.setattr(control, "inspect_run", lambda *_args, **_kwargs: view)
+    monkeypatch.chdir(cwd)
+    module = cicd_runtime if version == "v1" else cicd_v2_runtime
+    record = {"state_home": str(home / "state"), "settings": {"host_paths": {}}}
+    fake = SimpleNamespace(home=home, record=record, instance=lambda: "inst-1")
+    if version == "v1":
+        return module.Runtime(fake, controls=script.parent.parent)
+    return module.Runtime(fake, script.parent.parent)
+
+
+PLANE_PAUSE = {"status": "paused", "pause_reason": "operator_pause"}
+
+
+@pytest.mark.parametrize(
+    ("run", "plane"),
+    [({}, {}), ({"run_gate": None}, PLANE_PAUSE), ({}, PLANE_PAUSE)],
+    ids=["run", "plane", "both"],
+)
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_operator_pause_still_binds_the_idle_wait(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str,
+    run: dict[str, object],
+    plane: dict[str, object],
+) -> None:
+    runtime = _paused_step(
+        tmp_path, monkeypatch, version, run=run, plane=plane, row={}, others=[]
+    )
+    bound = runtime.current("wait_event")
+    if version == "v1":
+        assert (bound[0]["id"], bound[1]["id"]) == ("run-1", "inv-2")
+    else:
+        assert (bound["run_id"], bound["invocation_id"]) == ("run-1", "inv-2")
+
+
+@pytest.mark.parametrize(
+    ("node", "run", "plane", "row", "others", "codes"),
+    [
+        # Any other step refuses the same pause, so it cannot start work.
+        ("claim", {}, {}, {"node": "claim"}, [], "run_not_running"),
+        ("reconcile", {}, {}, {"node": "reconcile"}, [], "run_not_running"),
+        # A stop that is not only the operator's pause stays a refusal.
+        *(
+            ("wait_event", {"run_gate": {"reason": reason, "request_id": None}},
+             {}, {}, [], "run_not_running")
+            for reason in (
+                "operator_cancel", "writer_unknown", "locked_edit", "limit_exhausted"
+            )
+        ),
+        ("wait_event", {"cancel_requested": True}, {}, {}, [], "run_not_running"),
+        ("wait_event", {"run_gate": None}, {}, {}, [], "run_not_running"),
+        *(
+            ("wait_event", {"run_gate": gate},
+             {"status": "paused", "pause_reason": reason}, {}, [], "run_not_running")
+            for gate in (None, OPERATOR_GATE)
+            for reason in ("cicd_hold", "operator_cancel")
+        ),
+        ("wait_event", {"status": "ready"}, {}, {}, [], "run_not_running"),
+        # Exactly one live run, and exactly this in-flight wait invocation.
+        ("wait_event", {}, {}, {}, [{"id": "run-2", "status": "paused"}],
+         "run_not_running"),
+        ("wait_event", {}, {}, {"node": "claim"}, [],
+         {"v1": "invocation_mismatch", "v2": "invocation_node_mismatch"}),
+        ("wait_event", {}, {"active_invocation": "inv-1"}, {}, [],
+         {"v1": "invocation_mismatch", "v2": "invocation_ambiguous"}),
+        ("wait_event", {}, {}, {"status": "completed"}, [],
+         {"v1": "invocation_mismatch", "v2": "invocation_ambiguous"}),
+    ],
+)
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_paused_run_admits_nothing_but_its_own_idle_wait(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str,
+    node: str,
+    run: dict[str, object],
+    plane: dict[str, object],
+    row: dict[str, object],
+    others: list[dict[str, object]],
+    codes: str | dict[str, str],
+) -> None:
+    runtime = _paused_step(
+        tmp_path, monkeypatch, version, run=run, plane=plane, row=row, others=others
+    )
+    with pytest.raises(CicdError) as refused:
+        runtime.current(node)
+    assert refused.value.code == (codes if isinstance(codes, str) else codes[version])
+
+
 HEAD = "a" * 40
 
 
