@@ -27,8 +27,9 @@ Offline verification does not qualify a live adapter route.
 ## Antigravity CLI
 
 `antigravity_print` / `millrace-antigravity-print/v1` runs one fresh
-Antigravity CLI 1.6.2 turn on Linux using the existing subscription and
-the exact model `gemini-4-neon-high`. See the
+Antigravity CLI turn on Linux using the existing subscription and the exact
+model `gemini-4-neon-high`. The profile's optional `antigravity_version` pins
+1.6.2 or 1.6.4 exactly. A profile without it selects 1.6.2. See the
 [Antigravity CLI adapter guide](antigravity-print-adapter.md) for captured
 inputs, session permissions and completion evidence.
 

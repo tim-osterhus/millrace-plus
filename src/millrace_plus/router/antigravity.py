@@ -34,11 +34,9 @@ ADAPTER_ID = "antigravity_print"
 ADAPTER_CONTRACT = "millrace-antigravity-print/v1"
 PROFILE_FORMAT = "millrace-antigravity-print-profile/v1"
 RESULT_FORMAT = "millrace-antigravity-print-result/v1"
+# A profile without `antigravity_version` keeps its original 1.6.2 meaning.
 AGY_VERSION = "1.6.2"
-# The digest and size of each accepted `--version` output.
-ACCEPTED_VERSIONS = {
-    digest(raw): len(raw) for raw in (AGY_VERSION.encode(), f"{AGY_VERSION}\n".encode())
-}
+AGY_VERSIONS = (AGY_VERSION, "1.6.4")
 MODEL = "gemini-4-neon-high"
 PERMISSION_MODE = "always-proceed"
 INPUT_NAME = "antigravity-input.jsonl"
@@ -190,15 +188,25 @@ def _captured(
     return path, raw
 
 
+def _version_outputs(version: str) -> dict[str, int]:
+    """The digest and size of each `--version` output accepted for one pin."""
+    return {
+        digest(raw): len(raw) for raw in (version.encode(), f"{version}\n".encode())
+    }
+
+
 def _binding(
     config: Mapping[str, object],
     files: Mapping[str, bytes],
-) -> tuple[str, bytes]:
+) -> tuple[str, bytes, str]:
     path, raw = _captured(config, "profile", files)
-    profile = fields(strict_json(raw), {"format", "model"})
+    profile = fields(strict_json(raw), {"format", "model"}, {"antigravity_version"})
     if profile["format"] != PROFILE_FORMAT or profile["model"] != MODEL:
         raise RouterError("invalid_antigravity_profile")
-    return path, raw
+    version = profile.get("antigravity_version", AGY_VERSION)
+    if version not in AGY_VERSIONS:
+        raise RouterError("unsupported_antigravity_version")
+    return path, raw, str(version)
 
 
 def _task(
@@ -224,7 +232,7 @@ def _launch(plan: LaunchPlan) -> tuple[dict[str, object], bytes]:
     _contract(plan.adapter_id, plan.adapter_contract)
     details = fields(plan.details, LAUNCH_FIELDS)
     if (
-        details["expected_version"] != AGY_VERSION
+        details["expected_version"] not in AGY_VERSIONS
         or not Path(text(details["workspace"])).is_absolute()
         or not plan.argv
         or plan.argv[1:] != ARGS
@@ -376,7 +384,7 @@ class AntigravityPrintAdapter:
         _check_environment(request.environment_names)
         for layer in (request.runtime, request.workflow, request.plane):
             fields(layer, set())
-        profile_path, profile = _binding(request.binding_config, request.files)
+        profile_path, profile, version = _binding(request.binding_config, request.files)
         prompt_path, task = _task(request.node_config, request.files)
         if request.result_contract != "json-v1" or not request.outcomes:
             raise RouterError("invalid_antigravity_result_contract")
@@ -398,7 +406,7 @@ class AntigravityPrintAdapter:
             {INPUT_NAME: stdin},
             _settings(),
             {
-                "expected_version": AGY_VERSION,
+                "expected_version": version,
                 "workspace": str(request.project_root),
                 "profile_path": profile_path,
                 "profile_sha256": digest(profile),
@@ -420,6 +428,7 @@ class AntigravityPrintAdapter:
     ) -> AdapterResult:
         details, stdin = _launch(plan)
         workspace = text(details["workspace"])
+        version = text(details["expected_version"])
         evidence: dict[str, object] = {
             "format": RESULT_FORMAT,
             "invocation_id": plan.invocation_id,
@@ -496,14 +505,14 @@ class AntigravityPrintAdapter:
         transport, code, writer = _process_status(facts, probe.exit_code)
         if code is not None:
             return result(transport, code, writer, returncode=probe.exit_code)
-        if digest(probe.stdout) not in ACCEPTED_VERSIONS:
+        if digest(probe.stdout) not in _version_outputs(version):
             return result(
                 "execution_failure", "antigravity_version_mismatch", returncode=0
             )
         if not _within(workspace, cwd):
             return result("execution_failure", "antigravity_invalid_cwd", returncode=0)
 
-        evidence["observed_version"] = AGY_VERSION
+        evidence["observed_version"] = version
         process = run(is_probe=False)
         evidence["process"] = facts = _process_facts(process)
         transport, code, writer = _process_status(facts, process.exit_code)
@@ -526,7 +535,8 @@ class AntigravityPrintAdapter:
         self, plan: LaunchPlan, completion: CompletionFacts
     ) -> None:
         try:
-            _launch(plan)
+            details, _ = _launch(plan)
+            version = text(details["expected_version"])
             e = fields(completion.evidence, EVIDENCE_FIELDS)
             if (
                 e["format"] != RESULT_FORMAT
@@ -535,10 +545,10 @@ class AntigravityPrintAdapter:
                 or completion.origin != "adapter"
                 or e["external_effects"] != "unknown"
                 or e["pid"] != completion.pid
-                or e["observed_version"] not in (None, AGY_VERSION)
+                or e["observed_version"] not in (None, version)
             ):
                 raise RouterError("completion_integrity")
-            process = _validate_process(e, completion)
+            process = _validate_process(e, completion, _version_outputs(version))
             if completion.transport == "completed":
                 final = fields(
                     e["final"],
@@ -551,7 +561,7 @@ class AntigravityPrintAdapter:
                     },
                 )
                 if (
-                    e["observed_version"] != AGY_VERSION
+                    e["observed_version"] != version
                     or completion.pid is None
                     or type(completion.exit_code) is not int
                     or completion.exit_code != 0
@@ -586,6 +596,7 @@ class AntigravityPrintAdapter:
 def _validate_process(
     evidence: dict[str, object],
     completion: CompletionFacts,
+    accepted: Mapping[str, int],
 ) -> dict[str, object]:
     p = fields(evidence["process"], PROCESS_FIELDS) if evidence["process"] else {}
     probe_pid = evidence["probe_pid"]
@@ -620,7 +631,7 @@ def _validate_process(
         if stop is not None and stop not in STOP_CAUSES:
             raise RouterError("completion_integrity")
         _validate_facts(evidence, p, completion)
-    _validate_status(evidence, p, completion)
+    _validate_status(evidence, p, completion, accepted)
     return p
 
 
@@ -640,8 +651,11 @@ def _validate_facts(
     # A negative code names a signal. A normal exit status is one byte.
     if exit_code is not None and (type(exit_code) is not int or exit_code > 255):
         raise RouterError("completion_integrity")
-    if ACCEPTED_VERSIONS.get(process["stdout_sha256"], sizes[0]) != sizes[0]:
-        raise RouterError("completion_integrity")
+    # A known digest fixes its size, whichever version the plan selected.
+    for version in AGY_VERSIONS:
+        known = _version_outputs(version)
+        if known.get(process["stdout_sha256"], sizes[0]) != sizes[0]:
+            raise RouterError("completion_integrity")
     if process["process_pid"] is None:
         # Nothing was spawned. Only the probe has no input left to deliver.
         valid = (
@@ -686,6 +700,7 @@ def _validate_status(
     evidence: Mapping[str, object],
     process: Mapping[str, object],
     completion: CompletionFacts,
+    accepted: Mapping[str, int],
 ) -> None:
     """Accept only a transport, failure and writer that dispatch can produce."""
     actual = (completion.transport, evidence["failure_code"], completion.writer_state)
@@ -707,7 +722,7 @@ def _validate_status(
             # A clean probe ends here on its version, or on a replaced `cwd`.
             code = (
                 "antigravity_invalid_cwd"
-                if process["stdout_sha256"] in ACCEPTED_VERSIONS
+                if process["stdout_sha256"] in accepted
                 else "antigravity_version_mismatch"
             )
             valid = actual == ("execution_failure", code, "stopped")

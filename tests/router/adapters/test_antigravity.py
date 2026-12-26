@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import subprocess
 import sys
 import time
 from dataclasses import replace
@@ -15,8 +17,10 @@ from millrace.router.execution import (
     InvocationRequest,
     RouterError,
 )
+from plus_support import create_instance, start_run, store_path
 
 from millrace_plus.router import antigravity as agy
+from millrace_plus.router import control
 from millrace_plus.router.resolver import resolve_adapter
 
 SESSION = "a8719faf-ae1b-41a3-aa9e-04947fccbc46"
@@ -41,7 +45,12 @@ def wire(*events):
     return b"\n".join(json.dumps(event).encode() for event in events) + b"\n"
 
 
-def request(root, executable="/absent/agy"):
+def profile_bytes(pin=None):
+    selected = {} if pin is None else {"antigravity_version": pin}
+    return json.dumps({**PROFILE, **selected}).encode()
+
+
+def invocation(root, executable="/absent/agy", pin=None):
     return InvocationRequest(
         "1" * 32,
         "main",
@@ -58,7 +67,7 @@ def request(root, executable="/absent/agy"):
         {},
         {},
         {
-            "agy.json": json.dumps(PROFILE).encode(),
+            "agy.json": profile_bytes(pin),
             "task.txt": b"/do-not-expand\nReview.",
         },
         {},
@@ -72,7 +81,7 @@ def request(root, executable="/absent/agy"):
 
 def test_resolver_captured_prompt_and_exact_binding(tmp_path):
     adapter = resolve_adapter(agy.ADAPTER_ID, agy.ADAPTER_CONTRACT)
-    req = request(tmp_path)
+    req = invocation(tmp_path)
     adapter.validate_configuration(
         AdapterConfiguration(
             req.adapter_id,
@@ -119,6 +128,73 @@ def test_resolver_captured_prompt_and_exact_binding(tmp_path):
             adapter.plan(invalid)
 
 
+def test_profile_without_a_version_keeps_its_original_plan(tmp_path):
+    """Core plans again on every store reload, so these values cannot move."""
+    adapter = agy.AntigravityPrintAdapter()
+    plan = adapter.plan(invocation(tmp_path))
+    assert plan.argv == (
+        "/absent/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--settings",
+        '{"agentMode":"","enableTerminalSandbox":false,"allowNonWorkspaceAccess":true}',
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+    )
+    assert plan.details == {
+        "expected_version": "1.6.2",
+        "workspace": str(tmp_path),
+        "profile_path": "agy.json",
+        "profile_sha256": (
+            "2478500d60ba70c86518f15cd073ad8831e668e8bfec5f7a864f8e9144ac1989"
+        ),
+        "prompt_source": "task.txt",
+        "prompt_source_sha256": agy.digest(b"/do-not-expand\nReview."),
+        "stdin_sha256": agy.digest(plan.generated_controls[agy.INPUT_NAME]),
+    }
+    # A pin changes only the expected version and the captured profile's digest.
+    for pin in agy.AGY_VERSIONS:
+        assert adapter.plan(invocation(tmp_path, pin=pin)) == replace(
+            plan,
+            details={
+                **plan.details,
+                "expected_version": pin,
+                "profile_sha256": agy.digest(profile_bytes(pin)),
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    "pin",
+    ["", "1.6", "1.6.1", "1.6.3", "1.6.5", "1.6.4\n", " 1.6.4", "v1.6.4", ">=1.6.2"]
+    + [False, 1.6, ["1.6.4"], {"1.6.4": 1}],
+)
+def test_unlisted_or_malformed_version_pin_is_refused(tmp_path, pin):
+    adapter = agy.AntigravityPrintAdapter()
+    with pytest.raises(RouterError, match="unsupported_antigravity_version"):
+        adapter.plan(invocation(tmp_path, pin=pin))
+    plan = adapter.plan(invocation(tmp_path))
+    changed = replace(plan, details={**plan.details, "expected_version": pin})
+    with pytest.raises(RouterError, match="invalid_launch_plan"):
+        agy._launch(changed)
+
+
+def test_null_version_pin_and_unknown_profile_field_are_refused(tmp_path):
+    adapter = agy.AntigravityPrintAdapter()
+    req = invocation(tmp_path)
+    for extra, code in (
+        ({"antigravity_version": None}, "unsupported_antigravity_version"),
+        ({"agy_version": "1.6.4"}, "invalid_fields"),
+    ):
+        raw = json.dumps({**PROFILE, **extra}).encode()
+        with pytest.raises(RouterError) as error:
+            adapter.plan(replace(req, files={**req.files, "agy.json": raw}))
+        assert error.value.code == code
+
+
 def test_native_stream_selects_exact_terminal_response():
     assert agy._terminal(wire(INIT, STEP, RESULT)) == (SESSION, RESPONSE.encode())
 
@@ -161,15 +237,25 @@ def test_native_stream_refuses_ambiguous_or_failed_turns(events, code):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the pinned native route is Linux")
 @pytest.mark.parametrize(
-    "version,returncode,expected",
+    "pin,version,returncode,expected",
     [
-        ("1.6.2", 0, "completed"),
-        ("1.6.1", 0, "antigravity_version_mismatch"),
-        ("1.6.2", 1, "antigravity_nonzero_exit"),
+        (None, "1.6.2", 0, "completed"),
+        (None, "1.6.1", 0, "antigravity_version_mismatch"),
+        (None, "1.6.4", 0, "antigravity_version_mismatch"),
+        (None, "1.6.2", 1, "antigravity_nonzero_exit"),
+        ("1.6.2", "1.6.2", 0, "completed"),
+        ("1.6.4", "1.6.4", 0, "completed"),
+        ("1.6.4", "1.6.2", 0, "antigravity_version_mismatch"),
+        ("1.6.4", "1.6.5", 0, "antigravity_version_mismatch"),
+        ("1.6.4", "1.6.4 ", 0, "antigravity_version_mismatch"),
+        ("1.6.4", "agy 1.6.4", 0, "antigravity_version_mismatch"),
+        ("1.6.4", "1.6.4\n", 0, "antigravity_version_mismatch"),
+        ("1.6.4", "", 0, "antigravity_version_mismatch"),
+        ("1.6.4", "1.6.4", 1, "antigravity_nonzero_exit"),
     ],
 )
 def test_owned_process_version_gate_and_terminal_exit(
-    tmp_path, version, returncode, expected
+    tmp_path, pin, version, returncode, expected
 ):
     executable = tmp_path / "fake-agy"
     stdin_capture = tmp_path / "stdin.jsonl"
@@ -188,7 +274,7 @@ def test_owned_process_version_gate_and_terminal_exit(
     )
     executable.chmod(0o700)
     adapter = agy.AntigravityPrintAdapter()
-    plan = adapter.plan(request(tmp_path, str(executable)))
+    plan = adapter.plan(invocation(tmp_path, str(executable), pin))
     pids = []
     result = adapter.invoke(
         plan,
@@ -222,7 +308,10 @@ def test_owned_process_version_gate_and_terminal_exit(
     else:
         assert result.diagnostic == expected
         assert result.stdout == b""
-    assert stdin_capture.exists() == (version == "1.6.2")
+    mismatch = expected == "antigravity_version_mismatch"
+    assert stdin_capture.exists() is not mismatch
+    observed = result.adapter_evidence["observed_version"]
+    assert observed == (None if mismatch else pin or "1.6.2")
 
 
 def completed(plan, result, pids):
@@ -240,10 +329,12 @@ def completed(plan, result, pids):
     )
 
 
-@pytest.fixture
-def dispatch(tmp_path, monkeypatch):
+@pytest.fixture(params=[None, "1.6.4"], ids=["default", "pinned"])
+def dispatch(tmp_path, monkeypatch, request):
     """Run a fake agy that records its cwd and environment for both processes."""
     monkeypatch.setattr(agy, "sys", SimpleNamespace(platform="linux"))
+    pin = request.param
+    version = pin or "1.6.2"
     executable = tmp_path / "fake-agy"
     seen, script = tmp_path / "seen.jsonl", tmp_path / "script.py"
     script.write_text("")
@@ -256,7 +347,7 @@ def dispatch(tmp_path, monkeypatch):
         "    log.write(json.dumps([os.getcwd(), dict(os.environ)]) + '\\n')\n"
         f"exec(Path({str(script)!r}).read_text())\n"
         "if probe:\n"
-        "    print('1.6.2')\n"
+        f"    print({version!r})\n"
         "    raise SystemExit(0)\n"
         "sys.stdin.buffer.read()\n"
         f"sys.stdout.buffer.write({wire(INIT, STEP, RESULT)!r})\n"
@@ -265,7 +356,7 @@ def dispatch(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     (workspace / "src").mkdir(parents=True)
     adapter = agy.AntigravityPrintAdapter()
-    plan = adapter.plan(request(workspace, str(executable)))
+    plan = adapter.plan(invocation(workspace, str(executable), pin))
 
     def run(cwd, env, *, deadline=10, poll=lambda: False):
         pids = []
@@ -286,6 +377,7 @@ def dispatch(tmp_path, monkeypatch):
         run=run,
         adapter=adapter,
         plan=plan,
+        version=version,
         workspace=workspace,
         executable=executable,
         script=script,
@@ -449,7 +541,7 @@ def test_stops_before_a_child_validate(dispatch, monkeypatch, stage):
         assert completion.diagnostic == code
         assert (completion.pid, completion.exit_code) == (None, None)
         observed = completion.evidence["observed_version"]
-        assert observed == (None if stage == "probe" else agy.AGY_VERSION)
+        assert observed == (None if stage == "probe" else dispatch.version)
 
 
 def test_unrelated_credentials_reach_neither_process(dispatch):
@@ -491,7 +583,7 @@ def test_completion_refuses_failures_dispatch_cannot_produce(dispatch):
     probe = {
         "process_pid": evidence["probe_pid"],
         "stdout_bytes": 6,
-        "stdout_sha256": agy.digest(b"1.6.2\n"),
+        "stdout_sha256": agy.digest(f"{dispatch.version}\n".encode()),
     }
     version_mismatch = failed(
         "execution_failure", "antigravity_version_mismatch", **probe
@@ -565,3 +657,126 @@ def test_completion_refuses_failures_dispatch_cannot_produce(dispatch):
     ):
         with pytest.raises(RouterError, match="completion_integrity"):
             check(dispatch.plan, contradictory)
+
+
+def test_completion_binds_the_version_its_own_plan_selected(dispatch):
+    good, _ = dispatch.run(dispatch.workspace, {})
+    other = "1.6.2" if dispatch.version == "1.6.4" else "1.6.4"
+    check = dispatch.adapter.validate_completion
+    other_plan = replace(
+        dispatch.plan, details={**dispatch.plan.details, "expected_version": other}
+    )
+    relabelled = replace(good, evidence={**good.evidence, "observed_version": other})
+    for plan, completion in (
+        (dispatch.plan, relabelled),
+        (
+            dispatch.plan,
+            replace(good, evidence={**good.evidence, "observed_version": None}),
+        ),
+        (other_plan, good),
+    ):
+        with pytest.raises(RouterError, match="completion_integrity"):
+            check(plan, completion)
+
+    # A refused probe holds the other version's exact bytes. It stays a mismatch
+    # under its own plan and can never become one under the other plan.
+    dispatch.script.write_text(f"if probe:\n    print({other!r})\n    sys.exit(0)\n")
+    refused, _ = dispatch.run(dispatch.workspace, {})
+    assert refused.diagnostic == "antigravity_version_mismatch"
+    process = refused.evidence["process"]
+    assert process["stdout_sha256"] == agy.digest(f"{other}\n".encode())
+    with pytest.raises(RouterError, match="completion_integrity"):
+        check(other_plan, refused)
+
+    # Either version's digest fixes its size, in a mismatch and in a success.
+    def altered(completion, **changes):
+        process = {**completion.evidence["process"], **changes}
+        return replace(completion, evidence={**completion.evidence, "process": process})
+
+    check(dispatch.plan, altered(good, stdout_sha256=agy.digest(b"x")))
+    for contradictory in (
+        altered(refused, stdout_bytes=process["stdout_bytes"] + 1),
+        *(
+            altered(good, stdout_sha256=agy.digest(f"{version}{end}".encode()))
+            for version in agy.AGY_VERSIONS
+            for end in ("", "\n")
+        ),
+    ):
+        with pytest.raises(RouterError, match="completion_integrity"):
+            check(dispatch.plan, contradictory)
+
+
+@pytest.mark.parametrize("pin", [None, "1.6.4"])
+@pytest.mark.parametrize("installed", ["1.6.2", "1.6.4"])
+def test_saved_run_reloads_without_a_probe(single_flow, monkeypatch, pin, installed):
+    """Route a fake turn through Core, then read its store back unchanged."""
+    monkeypatch.setattr(agy, "sys", SimpleNamespace(platform="linux"))
+    workflow, project, home = single_flow
+    executable = workflow.parent / "fake-agy"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        f"    print({installed!r})\n"
+        "    raise SystemExit(0)\n"
+        "sys.stdin.buffer.read()\n"
+        f"sys.stdout.buffer.write({wire(INIT, STEP, RESULT)!r})\n"
+    )
+    executable.chmod(0o700)
+    graph = json.loads(workflow.read_text())
+    graph["bindings"] = {
+        "native": {
+            "adapter": agy.ADAPTER_ID,
+            "contract": agy.ADAPTER_CONTRACT,
+            "executable": str(executable),
+            "config": {"profile": "agy.json"},
+        }
+    }
+    graph["control_files"] = ["agy.json", "task.txt"]
+    graph["planes"]["main"]["nodes"]["draft"]["invoke"] = {
+        "binding": "native",
+        "config": {"prompt": "task.txt"},
+        "timeout_seconds": 10,
+    }
+    graph["limits"]["max_elapsed_seconds"] = 30
+    workflow.write_text(json.dumps(graph))
+    (workflow.parent / "agy.json").write_bytes(profile_bytes(pin))
+    (workflow.parent / "task.txt").write_text("Review.")
+    instance = create_instance(workflow, project, state_home=home)["instance_id"]
+    run = start_run(instance, state_home=home)
+    expected = pin or "1.6.2"
+    matched = installed == expected
+    (saved,) = run["invocations"]
+    evidence = saved["adapter_evidence"]
+    assert run["status"] == ("succeeded" if matched else "paused")
+    assert evidence["observed_version"] == (expected if matched else None)
+    assert evidence["failure_code"] == (
+        None if matched else "antigravity_version_mismatch"
+    )
+
+    path = store_path(instance, home)
+
+    def dump():
+        with sqlite3.connect(path) as db:
+            return list(db.iterdump())
+
+    def reload():
+        return control.inspect_run(instance, run["id"], state_home=home)
+
+    before = dump()
+    executable.unlink()
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("probe"))
+    for _ in range(2):
+        assert reload()["invocations"] == run["invocations"]
+        assert dump() == before
+    other = "1.6.2" if expected == "1.6.4" else "1.6.4"
+    with sqlite3.connect(path) as db:
+        identity, raw = db.execute("SELECT id,body FROM invocations").fetchone()
+        body = json.loads(raw)
+        body["adapter_evidence"]["observed_version"] = other
+        db.execute(
+            "UPDATE invocations SET body=? WHERE id=?", (json.dumps(body), identity)
+        )
+    with pytest.raises(RouterError) as error:
+        reload()
+    assert error.value.code in {"completion_integrity", "invocation_integrity"}
