@@ -31,7 +31,42 @@ The tag workflow passes the verified pair to the PyPI upload job, which uses the
 registry downloads against the qualification digests and installs the public
 wheel with the matched Core and OS wheels in a fresh environment.
 
-## 0.23.5 release
+## 0.23.6 release
+
+Check PyPI for release availability. The tagged publication workflow uploads the
+Plus wheel and sdist qualified by Public CI. [PyPI project page](https://pypi.org/project/millrace-plus/)
+
+| Surface | Contract |
+| --- | --- |
+| Plus package | `millrace-plus==0.23.6` |
+| Matched Core package | `millrace-ai==0.23.3` |
+| Matched OS package | `millrace-os==0.23.2` |
+| Runtime dependency | None |
+| Optional router dependency | `millrace-ai>=0.23.0,<0.24.0` |
+| Owned-process adapter minimum (all native adapters except Pi and Claude) | `millrace-ai>=0.23.2` plus `owned-process-v1` |
+| Guarded `accept_revision` minimum | `millrace-ai>=0.23.3` |
+| Public execution contract | `millrace-router-execution/v2` |
+
+This release lets an Antigravity profile pin CLI 1.6.4. Profiles without
+`antigravity_version` still select 1.6.2. To move an existing instance, submit
+and accept a revision with the changed profile. Plus 0.23.5 refuses that
+profile, even when it reloads a saved run.
+
+Live checks of a local build on one Linux host used CLI 1.6.4 with
+`gemini-4-neon-high`. They covered a READY result, a deliberate BLOCKED result
+and a cancelled invocation. The run stayed paused with its writer hold after
+the cancellation. Other models, macOS, billing and backend identity are
+unverified. [Antigravity adapter](antigravity-print-adapter.md)
+
+This release also fixes a race in the `cicd` and `cicd-v2` workflows. An operator
+pause of the run or its main plane could arrive after the idle `wait_event` step
+started but before it first read its run. The step then failed with
+`run_not_running`, and the workflow paused with a `cicd_hold`. The step now
+returns a normal `WAKE`. Core keeps that result while the pause holds and routes
+it to `claim` after resume. Other steps still refuse a paused run, and other
+holds are unchanged. [CI/CD](cicd.md)
+
+## Published 0.23.5 release
 
 Check PyPI for release availability. The tagged publication workflow uploads the
 Plus wheel and sdist qualified by Public CI. [PyPI project page](https://pypi.org/project/millrace-plus/)

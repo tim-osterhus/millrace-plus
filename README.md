@@ -17,7 +17,7 @@ Its ordinary workflow copies run without a Plus catalog service.
 
 ## Release status
 
-The Plus 0.23.5 release pairs `millrace-plus==0.23.5` with the published
+The Plus 0.23.6 release pairs `millrace-plus==0.23.6` with the published
 `millrace-ai==0.23.3`. The tested Factory-to-GitHub setup also uses
 `millrace-os==0.23.2`. Check PyPI for availability after the tagged publication
 workflow verifies the Plus wheel and sdist. [PyPI project page](https://pypi.org/project/millrace-plus/)
@@ -30,19 +30,19 @@ counted, stopped preflight failure before native preparation or child launch.
 Equal versions alone do not establish execution or helper compatibility.
 
 Native evidence applies to the artifacts, routes, and platforms in the recorded
-qualification. [Release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/release.md)
+qualification. [Release policy](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/release.md)
 
 ## Installation
 
 Python 3.11 or newer is required. The base package does not transitively install Core or OS.
 
 ```sh
-python -m pip install "millrace-plus==0.23.5"
+python -m pip install "millrace-plus==0.23.6"
 millrace-plus catalog list
 millrace-plus catalog init bundled:software-change ./workflow
 ```
 
-Install `millrace-plus[router]==0.23.5` with `millrace-ai==0.23.3` to operate
+Install `millrace-plus[router]==0.23.6` with `millrace-ai==0.23.3` to operate
 workflows on the matched Core. The host requires `millrace-router-execution/v2`.
 The tested Factory-to-GitHub setup uses OS for the F1 stage. OS 0.23.2
 requires Python 3.12 or newer.
@@ -64,9 +64,21 @@ physical folder, and package upgrades leave existing copies unchanged.
 
 Use `millrace-plus catalog home set /absolute/path/to/catalog` to save a per-user catalog root that survives package upgrades.
 An explicit `--catalog-home` overrides the saved selection. `catalog home reset` restores the default.
-See [catalog](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/catalog.md), [workflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/workflows.md), and [authoring](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/authoring.md).
+See [catalog](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/catalog.md), [workflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/workflows.md), and [authoring](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/authoring.md).
 
-## What 0.23.5 adds
+## What 0.23.6 adds
+
+- **Antigravity CLI 1.6.4.** A profile can set `antigravity_version` to `1.6.4`.
+  Profiles without the field still select 1.6.2. Plus checks the installed CLI
+  before any model request, and Plus 0.23.5 refuses a profile with the field.
+  [Antigravity adapter](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/antigravity-print-adapter.md)
+- **Pausing idle CI/CD.** An operator pause of the run or its main plane can
+  arrive before the idle `wait_event` step first reads its run. In `cicd` and
+  `cicd-v2` the step now wakes normally instead of causing a CI/CD hold. Core
+  keeps that wake until resume.
+  [CI/CD](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/cicd.md)
+
+## What 0.23.5 added
 
 - **Antigravity CLI.** Run one fresh Antigravity CLI 1.6.2 turn on Linux with
   the exact model `gemini-4-neon-high` and an existing subscription login.
@@ -136,8 +148,8 @@ Each guide states the exact evidence behind its surface and what remains unquali
 
 Plus calls public Core controls and supplies external adapters. It owns no second runtime state store.
 The old resource/selection API is retired. Historical manifest workflows are absent from this release.
-The [command-only quickstart](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/router-command-quickstart.md) authors, runs, edits and expands two headless instances.
-See [adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/router-adapters.md) and [public validation](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.5/docs/public-validation.md).
+The [command-only quickstart](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/router-command-quickstart.md) authors, runs, edits and expands two headless instances.
+See [adapters](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/router-adapters.md) and [public validation](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/public-validation.md).
 
 Stock native examples choose Claude Code. Configure the selected native runtime deliberately before execution.
 The three packaged skills are advisory package data, not runtime-installed authority.

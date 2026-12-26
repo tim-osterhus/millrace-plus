@@ -5,7 +5,7 @@
 Stock graph examples and independent copies are documented in [Workflows](workflows.md) and [Catalog](catalog.md). Their Claude binding is an editable example; it does not impose Claude settings semantics on Pi/Codex. The legacy compiler-format workflow resource API is excluded from current artifacts.
 
 
-This page describes the optional native adapters in Millrace Plus 0.23.5.
+This page describes the optional native adapters in Millrace Plus 0.23.6.
 Qualification of an earlier release remains evidence for its original bytes.
 Native qualification remains scoped to the source, artifacts, CLI and selected route in its recorded receipt.
 
