@@ -540,9 +540,13 @@ def test_cancelled_cleanup_keeps_no_semantics_after_term_or_kill(
         if ignore_term
         else f"lambda *_: (os.write(1, {wire!r}), sys.exit(0))"
     )
+    # Short sleeps: TERM landing just before a sleep syscall cannot interrupt it,
+    # so one long sleep could defer the Python handler until KILL.
     before = (
-        f"signal.signal(signal.SIGTERM, {handler});"
-        f"Path({str(ready)!r}).write_text('ready');time.sleep(10)"
+        f"signal.signal(signal.SIGTERM, {handler})\n"
+        "end = time.monotonic() + 10\n"
+        f"Path({str(ready)!r}).write_text('ready')\n"
+        "while time.monotonic() < end: time.sleep(0.01)"
     )
     pids = []
     result = run(
@@ -553,6 +557,8 @@ def test_cancelled_cleanup_keeps_no_semantics_after_term_or_kill(
     )
     assert result.classification == "cancelled" and result.writer_state == "stopped"
     assert result.stdout == b"" and result.diagnostic == "claude_cancelled"
+    # The TERM handler exits 0; an ignored TERM must end in SIGKILL.
+    assert result.exit_code == (-9 if ignore_term else 0)
     assert result.adapter_evidence["native_stdout_bytes"] == (
         0 if ignore_term else len(wire)
     )
