@@ -15,16 +15,16 @@ from release_artifact import PACKAGE, is_digest, names, require, sha256
 
 PEERS = {
     "MILLRACE_TEST_CORE_WHEEL": (
-        "millrace_ai-0.23.3-py3-none-any.whl",
-        "0a4eee555953319c09c7bcff044a7640eff3512f49947305544a0a65c9685a8a",
+        "millrace_ai-0.23.4-py3-none-any.whl",
+        "3f97837755f25658454d1fe416a6868411ba0b8baec6628f48b9d1bec8692238",
     ),
     "MILLRACE_TEST_CORE_SDIST": (
-        "millrace_ai-0.23.3.tar.gz",
-        "52e62c505b6ed4880ac7535ca725aa538d63d7a11654ed35dce365308c7fe01b",
+        "millrace_ai-0.23.4.tar.gz",
+        "cbf4e96735dbfe70c58be329075764e0b9e48472f474549908b20d3ad2d1abe5",
     ),
     "MILLRACE_TEST_OS_PEER_WHEEL": (
-        "millrace_os-0.23.2-py3-none-any.whl",
-        "643fed8b5cc0fea1d88db35a1e6c2a9f04bbba3eca758721e57fdec5fdceba52",
+        "millrace_os-0.23.3-py3-none-any.whl",
+        "d9edcf04c60fc841abcefc8b4c9abdb4097b6ae1a5929949f6ad5b78c9a0878a",
     ),
     "MILLRACE_TEST_BASELINE_PLUS_WHEEL": (
         "millrace_plus-0.23.0-py3-none-any.whl",
@@ -69,10 +69,10 @@ def download_peers(directory, *, matched_only=False):
     for package, version, keys in (
         (
             "millrace-ai",
-            "0.23.3",
+            "0.23.4",
             ("MILLRACE_TEST_CORE_WHEEL", "MILLRACE_TEST_CORE_SDIST"),
         ),
-        ("millrace-os", "0.23.2", ("MILLRACE_TEST_OS_PEER_WHEEL",)),
+        ("millrace-os", "0.23.3", ("MILLRACE_TEST_OS_PEER_WHEEL",)),
         (PACKAGE, "0.23.0", ("MILLRACE_TEST_BASELINE_PLUS_WHEEL",)),
     ):
         if not matched_only or package != PACKAGE:
@@ -132,8 +132,8 @@ from pathlib import Path
 import millrace, millrace_os, millrace_plus
 
 for package, expected in (
-    ("millrace-ai", "0.23.3"),
-    ("millrace-os", "0.23.2"),
+    ("millrace-ai", "0.23.4"),
+    ("millrace-os", "0.23.3"),
     ("millrace-plus", sys.argv[1]),
 ):
     assert version(package) == expected, package

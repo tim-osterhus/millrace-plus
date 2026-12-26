@@ -18,8 +18,8 @@ Its ordinary workflow copies run without a Plus catalog service.
 ## Release status
 
 The Plus 0.23.6 release pairs `millrace-plus==0.23.6` with the published
-`millrace-ai==0.23.3`. The tested Factory-to-GitHub setup also uses
-`millrace-os==0.23.2`. Check PyPI for availability after the tagged publication
+`millrace-ai==0.23.4`. The tested Factory-to-GitHub setup also uses
+`millrace-os==0.23.3`. Check PyPI for availability after the tagged publication
 workflow verifies the Plus wheel and sdist. [PyPI project page](https://pypi.org/project/millrace-plus/)
 
 The Codex, OpenCode, Droid, Millforge, Prime, Forge and Antigravity adapters need
@@ -42,9 +42,9 @@ millrace-plus catalog list
 millrace-plus catalog init bundled:software-change ./workflow
 ```
 
-Install `millrace-plus[router]==0.23.6` with `millrace-ai==0.23.3` to operate
+Install `millrace-plus[router]==0.23.6` with `millrace-ai==0.23.4` to operate
 workflows on the matched Core. The host requires `millrace-router-execution/v2`.
-The tested Factory-to-GitHub setup uses OS for the F1 stage. OS 0.23.2
+The tested Factory-to-GitHub setup uses OS for the F1 stage. OS 0.23.3
 requires Python 3.12 or newer.
 
 ## Catalog and workflow copies
@@ -155,9 +155,9 @@ Stock native examples choose Claude Code. Configure the selected native runtime 
 The three packaged skills are advisory package data, not runtime-installed authority.
 
 Reusable local child calls use ordinary command nodes and independent copies.
-See [subworkflows](docs/subworkflows.md) for pinned requests, finite waiting,
+See [subworkflows](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/subworkflows.md) for pinned requests, finite waiting,
 explicit cancellation and retained uncertainty after interruption.
 
-The optional [Paperclip bridge](docs/paperclip.md) maps server-owned issue
+The optional [Paperclip bridge](https://github.com/tim-osterhus/millrace-plus/blob/v0.23.6/docs/paperclip.md) maps server-owned issue
 descriptions to pinned independent workflow copies through an existing local
 Millrace OS service. Its local adapter reports results without changing issues.

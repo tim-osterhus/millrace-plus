@@ -6,7 +6,7 @@ The installed catalog contains the graph-v3 examples `software-change` and `docu
 
 `software-change` and `document-review` are small editable examples under `millrace_plus/workflows/`. Initialize a physical copy with the [local catalog](catalog.md). Both use the accepted Claude example binding with model/effort omitted, native settings inherited, and exact Claude Code 2.1.296. They do not mandate a methodology or ICM layout.
 
-Each graph explicitly declares `planes.main` with `workspace: "."`. Node cwd, inputs and result refs resolve under that workspace. Targeted controls, retries and writer reconciliation require `--plane main`; run pause/cancel remain global. Use fresh v7 state with matched execution/v2 artifacts.
+Each graph explicitly declares `planes.main` with `workspace: "."`. Node cwd, inputs and result refs resolve under that workspace. Targeted controls, retries and writer reconciliation require `--plane main`; run pause/cancel remain global. Use fresh store-v8 state with matched execution/v2 artifacts.
 
 The normal path is input check → work → independent check → original-goal review. A check can request one repair/recheck; repeated failure pauses. A planning defect routes to a distinct diagnosis and pause. Missing input and blocked work pause explicitly. Each project supplies `request.md` with the original goal and acceptance criteria. Software work edits requested files; document work writes `document.md`. Reports are ordinary `work/*.md` files.
 

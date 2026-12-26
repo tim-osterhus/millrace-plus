@@ -1,6 +1,6 @@
 # Authoring editable router workflows
 
-Use Core 0.23.3 and Plus 0.23.6 with the public execution-v2 contract.
+Use Core 0.23.4 and Plus 0.23.6 with the public execution-v2 contract.
 
 Plus 0.23.2 also supports [reusable local child calls](subworkflows.md)
 over that unchanged Core contract. Declare a helper command node with cwd `.`,
@@ -10,7 +10,7 @@ retains its original request and key.
 
 Start with an initialized folder or a user-authored `workflow.json`. Use `format: millrace-router/v4` for new graphs, with fresh store-v8 state. Bundled graph-v3 workflows and existing store-v7 runs keep their finite limits and are not converted. Every graph needs declared bindings, explicit planes, local nodes, outcomes, unambiguous routes and explicit unknown/error fallbacks. Meaningful branch/retry decisions belong in that graph; executors return outcomes and work artifacts.
 
-A plane requires `start`, `nodes` and `workspace`. The stock graphs explicitly declare `planes.main` with `workspace: "."`. To reauthor an old graph, move its top-level `start` and `nodes` under that declaration and set the v3 marker. Use fresh v7 state; no command migrates or wraps an old graph/store. Plane/workspace/seam/dependency topology and maximum concurrency remain fixed for a run.
+A plane requires `start`, `nodes` and `workspace`. The stock graphs explicitly declare `planes.main` with `workspace: "."`. To reauthor an old graph, move its top-level `start` and `nodes` under that declaration and set the v3 marker. Use fresh store-v8 state; no command migrates or wraps an old graph/store. Plane/workspace/seam/dependency topology and maximum concurrency remain fixed for a run.
 
 `control_files` lists every script, prompt and native profile relative to the workflow folder. Command binding `config` is `{}`; command node `invoke.config` contains `script`/`args`. Semantic Claude nodes name a prompt. `cwd`, `inputs` and result refs are relative to the selected plane workspace. Generated inputs are checked at the consuming dispatch. The catalog checks only the format marker; use the matched router's `validate` operation for full diagnostics.
 

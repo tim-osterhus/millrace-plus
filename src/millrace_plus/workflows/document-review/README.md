@@ -4,7 +4,7 @@ An editable graph-v3 example for a bounded document task. Create a project folde
 
 Use the exact matched release artifacts qualified by their P9 acceptance receipt.
 
-The graph declares one `main` plane with `workspace: "."`; its node paths resolve under the project root. Plane controls and writer reconciliation select `--plane main`. Use fresh v7 state with the matched execution/v2 Core and Plus; earlier graphs and stores require their matching historical artifacts.
+The graph declares one `main` plane with `workspace: "."`; its node paths resolve under the project root. Plane controls and writer reconciliation select `--plane main`. Use fresh v8 state with the matched execution/v2 Core and Plus; earlier graphs and stores require their matching historical artifacts.
 
 The work stage creates or revises `document.md` from the provided request and project sources. Independent check and original-goal review inspect that document and its evidence. If the check finds a fixable gap, the graph permits one repair and an independent recheck; a recheck gap pauses. A planning defect goes to a separate diagnosis report and pauses. Missing request, blocked work, execution errors and unknown results also pause.
 

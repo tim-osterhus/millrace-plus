@@ -80,8 +80,8 @@ def test_public_release_text_identifies_exact_bundle_and_independent_members() -
     """Successor: exact source-bound component pairing replaces old bundle pins."""
     for name in ("README.md", "docs/release.md"):
         text = _text(name)
-        assert "millrace-ai==0.23.3" in text and "millrace-plus==0.23.6" in text
-        assert "millrace-os==0.23.2" in text
+        assert "millrace-ai==0.23.4" in text and "millrace-plus==0.23.6" in text
+        assert "millrace-os==0.23.3" in text
         assert "millrace-ai>=0.23.2" in text and "owned-process-v1" in text
         assert "matched" in text and "publication" in text
     assert "millrace-router-execution/v2" in _text("README.md")

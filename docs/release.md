@@ -39,8 +39,8 @@ Plus wheel and sdist qualified by Public CI. [PyPI project page](https://pypi.or
 | Surface | Contract |
 | --- | --- |
 | Plus package | `millrace-plus==0.23.6` |
-| Matched Core package | `millrace-ai==0.23.3` |
-| Matched OS package | `millrace-os==0.23.2` |
+| Matched Core package | `millrace-ai==0.23.4` |
+| Matched OS package | `millrace-os==0.23.3` |
 | Runtime dependency | None |
 | Optional router dependency | `millrace-ai>=0.23.0,<0.24.0` |
 | Owned-process adapter minimum (all native adapters except Pi and Claude) | `millrace-ai>=0.23.2` plus `owned-process-v1` |
