@@ -736,7 +736,8 @@ class Runtime:
         if len(runs) != 1:
             raise CicdError("run_not_running")
         run = self._run(str(runs[0]["id"]))
-        paused = runs[0]["status"] != "running"
+        # The run can stop between these two reads, so both must say running.
+        paused = not (runs[0]["status"] == run["status"] == "running")
         # An operator can pause before the idle wait first reads its run. Only
         # that step may go on: it starts no work and the pause wakes it.
         if paused and not (node == "wait_event" and operator_paused(run, "main")):

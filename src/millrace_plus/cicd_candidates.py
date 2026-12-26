@@ -579,7 +579,9 @@ def bind_invocation(
             raise CicdError("run_not_running")
         run_id = str(runs[0]["id"])
         view = control.inspect_run(instance, run_id, state_home=state_home)
-        if runs[0].get("status") != "running" and not (
+        # The run can stop between these two reads, so both must say running.
+        running = runs[0].get("status") == view.get("status") == "running"
+        if not running and not (
             admit_operator_pause and operator_paused(view, expected_plane)
         ):
             raise CicdError("run_not_running")

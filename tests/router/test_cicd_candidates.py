@@ -351,7 +351,9 @@ def test_bind_awaits_pid_of_same_invocation(
     active = _view(**identity, id="inv-3" if replacement else "inv-2")
     active["planes"]["main"]["active_invocation"] = active["invocations"][-1]["id"]
     for view in (reserved, active):
-        view.update(draft_revision=draft, startup_revision_id="rev-1")
+        view.update(
+            status="running", draft_revision=draft, startup_revision_id="rev-1"
+        )
     views = iter([reserved, active])
     monkeypatch.setattr(
         control,
@@ -391,8 +393,13 @@ def _paused_step(
     plane: dict[str, object],
     row: dict[str, object],
     others: list[dict[str, object]],
+    listed: str | None = None,
 ):
-    """A v1 or v2 step runtime, called from the invocation of a paused public run."""
+    """A v1 or v2 step runtime, called from the invocation of a paused public run.
+
+    `listed` is the run's status in the instance view, which the step reads before
+    the run view. By default both reads agree.
+    """
     from types import SimpleNamespace
 
     from millrace_plus import cicd_runtime, cicd_v2_runtime
@@ -451,7 +458,7 @@ def _paused_step(
         lambda *_args, **_kwargs: {
             "project_root": project,
             "host_paths": {},
-            "runs": [{"id": "run-1", "status": view["status"]}, *others],
+            "runs": [{"id": "run-1", "status": listed or view["status"]}, *others],
         },
     )
     monkeypatch.setattr(control, "inspect_run", lambda *_args, **_kwargs: view)
@@ -465,6 +472,8 @@ def _paused_step(
 
 
 PLANE_PAUSE = {"status": "paused", "pause_reason": "operator_pause"}
+# The pause or hold lands before both reads, or between them.
+READS = pytest.mark.parametrize("listed", [None, "running"], ids=["before", "between"])
 
 
 @pytest.mark.parametrize(
@@ -472,16 +481,19 @@ PLANE_PAUSE = {"status": "paused", "pause_reason": "operator_pause"}
     [({}, {}), ({"run_gate": None}, PLANE_PAUSE), ({}, PLANE_PAUSE)],
     ids=["run", "plane", "both"],
 )
+@READS
 @pytest.mark.parametrize("version", ["v1", "v2"])
 def test_operator_pause_still_binds_the_idle_wait(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     version: str,
+    listed: str | None,
     run: dict[str, object],
     plane: dict[str, object],
 ) -> None:
     runtime = _paused_step(
-        tmp_path, monkeypatch, version, run=run, plane=plane, row={}, others=[]
+        tmp_path, monkeypatch, version, run=run, plane=plane, row={}, others=[],
+        listed=listed,
     )
     bound = runtime.current("wait_event")
     if version == "v1":
@@ -524,11 +536,13 @@ def test_operator_pause_still_binds_the_idle_wait(
          {"v1": "invocation_mismatch", "v2": "invocation_ambiguous"}),
     ],
 )
+@READS
 @pytest.mark.parametrize("version", ["v1", "v2"])
 def test_paused_run_admits_nothing_but_its_own_idle_wait(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     version: str,
+    listed: str | None,
     node: str,
     run: dict[str, object],
     plane: dict[str, object],
@@ -537,11 +551,37 @@ def test_paused_run_admits_nothing_but_its_own_idle_wait(
     codes: str | dict[str, str],
 ) -> None:
     runtime = _paused_step(
-        tmp_path, monkeypatch, version, run=run, plane=plane, row=row, others=others
+        tmp_path, monkeypatch, version, run=run, plane=plane, row=row, others=others,
+        listed=listed,
     )
     with pytest.raises(CicdError) as refused:
         runtime.current(node)
     assert refused.value.code == (codes if isinstance(codes, str) else codes[version])
+
+
+@pytest.mark.parametrize("node", ["wait_event", "claim"])
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_every_step_binds_only_while_both_reads_say_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, node: str
+) -> None:
+    from millrace_plus.router import control
+
+    runtime = _paused_step(
+        tmp_path,
+        monkeypatch,
+        version,
+        run={"status": "running", "run_gate": None},
+        plane={},
+        row={"node": node},
+        others=[],
+    )
+    assert runtime.current(node)
+    listing = control.inspect_instance()
+    listing["runs"][0]["status"] = "paused"
+    monkeypatch.setattr(control, "inspect_instance", lambda *_args, **_kwargs: listing)
+    with pytest.raises(CicdError) as refused:
+        runtime.current(node)
+    assert refused.value.code == "run_not_running"
 
 
 HEAD = "a" * 40

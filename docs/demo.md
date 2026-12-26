@@ -4,9 +4,13 @@
 hardware workflow, then saves a standalone HTML report, JSON report and compact
 execution record in a new directory under `./millrace-demo-results`. Use
 `--output DIR` to select the parent directory. Existing results are preserved.
-The command requires Python 3.12 and compatible installed Core, Plus and OS
-contracts. Component version strings need not match. This candidate has no
-release-qualified bundle tuple; historical Meta package pins remain separate.
+
+The command requires Python 3.12 or newer and compatible Core, Plus and OS
+packages. It checks their public contracts, so their version numbers need not
+match. The `millrace` package pins one exact set of all three, which can be older
+than the newest Plus release. To choose versions yourself, use the Core and OS
+versions listed for your Plus version in the [release policy](release.md). Check
+[PyPI](https://pypi.org/project/millrace/) for what is available.
 
 The report contains bounded hardware observations and provisional memory/context
 estimates from packaged references. It runs no model or benchmark and reports
@@ -22,13 +26,16 @@ No native process runs by default. `--native ADAPTER` selects one optional
 attempt and displays its permissions, inherited configuration and possible
 billing. Noninteractive selection requires `--consent-native`; interactive
 selection asks once. `--profile FILE` supplies an existing nonsecret profile.
-Claude and OpenCode support their documented inherited settings. Pi/Codex
+Claude and OpenCode support their documented inherited settings. An attempt
+without a profile expects Claude Code 2.1.305 or OpenCode 1.19.3. An explicit
+Claude profile can select 2.1.296 instead. If the installed version differs, the
+attempt stops before a model request and the report keeps its baseline. Pi/Codex
 selection currently reports configuration-required because a profile alone
 cannot resolve their required host aliases. No login, version, readiness or
 credential probe runs during passive selection. `--no-web` requests prose
 based on the captured baseline; it does not change native tool permissions.
-Live native-route qualification remains separate from deterministic/fake D1
-checks.
+See [what has been tested](#what-has-been-tested) before relying on a native
+attempt.
 
 Explicit Claude profiles accept `model` and `reasoning_effort`. Supported effort
 values are `low`, `medium`, `high`, `xhigh` and `max`. The legacy key `effort`
@@ -66,3 +73,17 @@ confirmed cancellation, or 1 when cancellation/export/shutdown is incomplete.
 Ctrl-C returns 130 and records the actual closure/export disposition. Inspect
 `execution.json` for `stop_source`, public request receipts and closure facts;
 a report or server exit alone proves no writer closure.
+
+## What has been tested
+
+- **Model-free demo.** Public CI runs the complete command-only demo on Linux
+  with the built Plus wheel and the matched Core and OS wheels. No model or
+  provider account is involved.
+- **Native attempt.** Automated tests simulate the native result. The live checks
+  used only Claude Code 2.1.305 on Linux with an existing login, on local builds
+  made before 0.23.2 was published. They covered proposals with and without web
+  research, fallback after a rejected proposal, and cancellation. They were not
+  repeated on 0.23.6.
+- **Not checked live.** OpenCode in the demo, and any native attempt on macOS.
+
+The demo does not verify the claims or sources in a native proposal.

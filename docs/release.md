@@ -51,12 +51,7 @@ This release lets an Antigravity profile pin CLI 1.6.4. Profiles without
 `antigravity_version` still select 1.6.2. To move an existing instance, submit
 and accept a revision with the changed profile. Plus 0.23.5 refuses that
 profile, even when it reloads a saved run.
-
-Live checks of a local build on one Linux host used CLI 1.6.4 with
-`gemini-4-neon-high`. They covered a READY result, a deliberate BLOCKED result
-and a cancelled invocation. The run stayed paused with its writer hold after
-the cancellation. Other models, macOS, billing and backend identity are
-unverified. [Antigravity adapter](antigravity-print-adapter.md)
+[Antigravity adapter](antigravity-print-adapter.md) · [Live evidence](#antigravity-cli-164-live-evidence)
 
 This release also fixes a race in the `cicd` and `cicd-v2` workflows. An operator
 pause of the run or its main plane could arrive after the idle `wait_event` step
@@ -65,6 +60,29 @@ started but before it first read its run. The step then failed with
 returns a normal `WAKE`. Core keeps that result while the pause holds and routes
 it to `claim` after resume. Other steps still refuse a paused run, and other
 holds are unchanged. [CI/CD](cicd.md)
+
+### Antigravity CLI 1.6.4 live evidence
+
+These checks ran before 0.23.6 was prepared. They used an unpublished local build
+whose metadata still said 0.23.5, with local Core and OS builds. The published
+0.23.5 wheel is a different file and has no 1.6.4 support. The checks were not
+repeated on 0.23.6.
+
+| Item | Tested value |
+| --- | --- |
+| Development wheel SHA-256 | `b67afb6881e04ba0937800245e281a95541fa3335ab62c24f821aeaaca876824` |
+| `millrace_plus/router/antigravity.py` SHA-256 | `8bae608c8a8f68486a65a416e4cf7e6c733b7298d5cfcd51a439c2ff48717c4b` |
+| CLI and model | Antigravity CLI 1.6.4 with `gemini-4-neon-high` |
+
+Each case ran once on one Linux host with a short task to read one file.
+
+- **READY** — The run succeeded and its writer stopped.
+- **BLOCKED** — The run paused as its graph directs, and its writer stopped.
+- **Cancelled** — The adapter confirmed foreground cleanup. The run stayed paused
+  with `writer_unknown` and kept its writer hold.
+
+The checks do not cover CLI 1.6.2, other models, macOS, tasks that write files,
+billing or backend identity.
 
 ## Published 0.23.5 release
 
