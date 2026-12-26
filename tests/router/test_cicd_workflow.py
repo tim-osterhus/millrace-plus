@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from cicd_support import (
     FIXED,
+    IDLE_MARKERS,
     config,
     event,
     evidence,
@@ -73,6 +74,28 @@ def _waiting(fx: dict[str, object]) -> bool:
         and row["status"] == "active"
         and row["pid"] is not None
         for row in run["invocations"]
+    ) and _checked_in(fx, str(active))
+
+
+def _checked_in(fx: dict[str, object], invocation: str) -> bool:
+    """Whether the wait step itself has confirmed that its run is running.
+
+    Core reports the step active as soon as its process exists. A pause that lands
+    before the step has read its run makes it refuse with `run_not_running`; from
+    this point on the same pause wakes it.
+    """
+    home = Path(str(fx["home"]))
+    if not (home / "cicd-v2.json").exists():
+        return (home.parent / IDLE_MARKERS / invocation).exists()
+    # A v2 step retains the exact view that it matched, named by its SHA-256.
+    views = [
+        path
+        for path in (home / "project/main").glob("*.json")
+        if len(path.stem) == 64 and "." not in path.stem
+    ]
+    newest = max(views, key=lambda path: path.stat().st_mtime_ns, default=None)
+    return newest is not None and (
+        f'"active_invocation":"{invocation}"'.encode() in newest.read_bytes()
     )
 
 

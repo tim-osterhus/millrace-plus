@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -176,6 +177,46 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
+IDLE_MARKERS = "test-idle-markers"
+
+
+@contextmanager
+def _idle_markers(root: Path):
+    """Let the owned v1 workflow copy record that an idle wait has begun.
+
+    The marker changes nothing else: the step has already matched its running run,
+    and then waits exactly as shipped.
+    """
+    from millrace_plus import catalog
+
+    original_init = catalog.init_template
+    wrapper = f"""
+# Test-owned readiness marker, added before Core captures this workflow copy.
+from millrace_plus.cicd_runtime import Runtime as _MarkedRuntime
+_unmarked_wait = _MarkedRuntime._wait
+def _wait_with_marker(self, run_id):
+    markers = Path({str(root / IDLE_MARKERS)!r})
+    markers.mkdir(exist_ok=True)
+    active = self._run(run_id)["planes"]["main"]["active_invocation"]
+    (markers / active).touch()
+    return _unmarked_wait(self, run_id)
+_MarkedRuntime._wait = _wait_with_marker
+"""
+
+    def prepare(*args, **kwargs):
+        result = original_init(*args, **kwargs)
+        script = Path(args[1]) / "scripts" / "step.py"
+        raw = script.read_text()
+        marker = 'if __name__ == "__main__":'
+        assert raw.count(marker) == 1
+        script.write_text(raw.replace(marker, wrapper + "\n" + marker))
+        return result
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(catalog, "init_template", prepare)
+        yield
+
+
 def idle_read_barrier(
     monkeypatch: pytest.MonkeyPatch, root: Path
 ) -> tuple[Path, Path]:
@@ -243,7 +284,10 @@ def initialized(tmp_path: Path, **changes: object) -> dict[str, object]:
     data = config(target, peer, **changes)
     config_file = write_json(tmp_path / "config.json", data)
     home, state = tmp_path / "home", tmp_path / "state"
-    result = initialize(home, target, config_file, state, catalog_home=tmp_path / "cat")
+    with _idle_markers(tmp_path):
+        result = initialize(
+            home, target, config_file, state, catalog_home=tmp_path / "cat"
+        )
     return {
         "root": tmp_path,
         "target": target,
